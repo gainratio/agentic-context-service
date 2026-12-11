@@ -44,7 +44,7 @@ dependencies = [
 [project.optional-dependencies]
 cdc = ["aiokafka>=0.12,<1"]
 demo = ["sentence-transformers>=5,<7", "torch>=2.9,<3"]
-agent = ["pydantic-ai-slim[openai]>=2.46,<3", "pydantic-deep>=0.3.43,<0.4"]
+agent = ["pydantic-ai-slim[openai]>=2.46,<3", "pydantic-deep>=0.3.43,<0.5"]
 showcase = ["asyncpg>=0.30,<1"]
 
 [tool.uv.sources]
