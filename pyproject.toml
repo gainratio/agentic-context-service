@@ -141,6 +141,7 @@ bandit = "bandit -q -r src scripts"
 dependency-audit = "pip-audit --cache-dir .artifacts/pip-audit-cache"
 security = ["bandit", "dependency-audit"]
 eval = "python -m scripts.evaluate"
+benchmark = "python -m scripts.benchmark"
 ui-install = [{ cmd = "npm ci" }, { cmd = "npm run install:browser" }]
 ui = { cmd = "npm run test:ui" }
 lint = ["format-check", "lint-check", "typecheck", "complexity"]

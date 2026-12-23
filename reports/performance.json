@@ -1,0 +1,32 @@
+{
+  "budgets": {
+    "p95_latency_ms": 100.0,
+    "p99_latency_ms": 250.0,
+    "peak_rss_mb": 256.0
+  },
+  "composition": "offline demo: production FastAPI API, HMAC request verification, GovernedContextService, StaticPolicy, InMemorySearchStore",
+  "environment": {
+    "cpu_count": 18,
+    "machine": "arm64",
+    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+    "processor": "arm",
+    "python": "3.14.9"
+  },
+  "failed_budgets": [],
+  "generated_at": "2026-12-23T16:59:52.249189+00:00",
+  "iterations": 100,
+  "measured_requests": 300,
+  "metrics": {
+    "max_latency_ms": 0.642,
+    "p50_latency_ms": 0.234,
+    "p95_latency_ms": 0.33,
+    "p99_latency_ms": 0.433,
+    "peak_rss_mb": 98.422
+  },
+  "mode": "in-process-asgi-measured",
+  "path": "POST /v1/context:retrieve",
+  "queries_per_iteration": 3,
+  "schema_version": "performance-benchmark.v1",
+  "status": "PASS",
+  "warmup_iterations": 5
+}
