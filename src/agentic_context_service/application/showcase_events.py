@@ -175,7 +175,7 @@ class ShowcaseEventLedger:
     def run_id(self) -> str:
         return self._run_id
 
-    def record(  # noqa: PLR0913
+    def record(  # noqa: PLR0913 - one keyword per ledger field keeps calls readable
         self,
         *,
         kind: ShowcaseEventKind,

@@ -218,9 +218,9 @@ so the code and output above cannot drift.
 
 For developers exploring the repository layout and policy stack:
 
-- [`src/agentic_context_service/`](src/agentic_context_service/demo/): FastAPI routes, bearer/HMAC request verification, OPA policy adapter, OpenSearch retrieval adapter, memory endpoints, and the offline browser demo.
-- [`policies/`](policies/context/data.json): Open Policy Agent (Rego) rules and fixture data tested in CI.
-- [`connectors/`](deploy/compose/docker-compose.yml) & `deploy/`: Debezium PostgreSQL change-log config, Redpanda queue, OpenSearch, and local Compose stack.
+- [`src/agentic_context_service/`](src/agentic_context_service/): FastAPI routes, bearer/HMAC request verification, OPA policy adapter, OpenSearch retrieval adapter, memory endpoints, and the offline browser demo.
+- [`policies/`](policies/): Open Policy Agent (Rego) rules and fixture data tested in CI.
+- [`connectors/`](connectors/) & [`deploy/`](deploy/): Debezium PostgreSQL change-log config, Redpanda queue, OpenSearch, and local Compose stack.
 - [`packages/contracts/openapi.yaml`](packages/contracts/openapi.yaml) & [`.env.example`](.env.example): full HTTP schema and local configuration defaults (`cp .env.example .env`).
 
 ## How it works
@@ -254,8 +254,9 @@ returns the top passages with their sources and ages.
 
 ## What it does not do
 
-- **It is Beta.** Version 0.1.0 has no tagged release and is not published to PyPI. You install
-  it from this repository.
+- **It is Beta.** Version 0.1.1 is the current tagged release and is not published to PyPI. You
+  install it from this repository. Use v0.1.1 or later: the earlier v0.1.0 tag pins vulnerable
+  `transformers` 5.17.0 and `wcmatch` 11.0.1 and is stale.
 - **It is not a chat app or a framework for building assistants.** It is the lookup your
   assistant calls.
 - **It knows one assistant out of the box.** The stock entry point (`bootstrap.py`) accepts a
@@ -315,10 +316,13 @@ make bootstrap
 make verify
 ```
 
-`make verify` runs the same checks as CI: lint, strict type checks, tests with at least 90%
-coverage, security scans, and a retrieval-quality evaluation. It takes about 20 seconds. The tests
-ignore any `.env` file, so it is safe to run after the quickstart above. `make ui` runs the
-browser tests for the demo page and the dashboard.
+`make verify` runs the repository checks CI runs inside its container: lint, strict type checks,
+contract validation, tests with at least 90% coverage, security scans, and a retrieval-quality
+evaluation. It takes about 20 seconds and needs no Docker. CI also runs `opa test policies/` and
+the 11,520-input real-OPA parity suite; `make verify-ci` runs those two locally through Docker,
+so it mirrors the full CI checks. The tests ignore any `.env` file, so it is safe to run after the
+quickstart above. `make benchmark` regenerates the measured query-path performance report.
+`make ui` runs the browser tests for the demo page and the dashboard.
 [Getting started for developers](docs/GETTING_STARTED.md) covers prerequisites, a map of the
 code, and a walkthrough of a first change.
 
@@ -330,6 +334,7 @@ code, and a walkthrough of a first change.
   first change.
 - [Five-minute architecture](docs/architecture/README.md): the design rules on one page.
 - [Interactive architecture map](docs/architecture/index.html): a guided visual tour.
+- [Performance evidence](reports/performance.md): measured query-path latency and process peak RSS.
 - [Specification](docs/specification.md): the full engineering contract and acceptance criteria.
 - [Operations](docs/operations.md): health checks and what to do when something breaks.
 - [Threat model](docs/threat-model/README.md): what is protected and what is not.

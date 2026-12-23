@@ -2,8 +2,10 @@
 
 ## Supported versions
 
-Before the first stable release, only the current `main` branch receives security fixes. A version
-support table will be published with the first release.
+Until the first stable release, the current tagged release (`v0.1.1`) and current `main` receive
+security fixes. The earlier `v0.1.0` tag is stale and should not be used: its lockfile pins
+vulnerable `transformers` 5.17.0 and `wcmatch` 11.0.1. A version support table will be published
+with the first stable release.
 
 ## Report a vulnerability
 
@@ -16,3 +18,13 @@ The maintainers will acknowledge a complete report within three business days an
 validation, remediation, release, and credit. Any unauthorized result is treated as a critical
 incident. Good-faith research against your own local synthetic deployment is welcome; do not test
 systems or data you do not own or have permission to assess.
+
+## Dependency auditing limitation
+
+CI runs Bandit and `pip-audit` over the locked environment. One limitation is recorded rather than
+hidden: on Linux, the optional `demo` extra resolves `torch` from the PyTorch CPU wheel index
+(`https://download.pytorch.org/whl/cpu`), producing a local version such as `2.14.1+cpu` that is
+not published on PyPI. `pip-audit`'s default PyPI service therefore cannot look up that exact
+version and reports it as skipped, not as clean. On macOS and Windows the same extra resolves the
+PyPI `torch` release, which `pip-audit` does audit. Before a release, check the PyTorch project's
+security advisories for the CPU build; do not add a blanket ignore for `torch`.
