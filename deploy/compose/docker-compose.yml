@@ -142,7 +142,7 @@ services:
     restart: "no"
 
   opensearch:
-    image: opensearchproject/opensearch:3.8.0
+    image: opensearchproject/opensearch:3.8.0@sha256:fafe3fc3587088674669235575aa166228c48bdb940294a8cdbbc1da75236a40
     environment:
       discovery.type: single-node
       bootstrap.memory_lock: "true"

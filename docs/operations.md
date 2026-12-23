@@ -47,9 +47,16 @@ The canonical storage contract is `connectors/opensearch/index-template.json` wi
 another prefix or mix memory into institutional indices. `python -m scripts.validate_contracts`
 guards template versions and alias names; adapter contract tests guard the code side.
 
-## Backup and upgrade
+## Backup, restore, and upgrade
 
-Production snapshots cover institutional, memory, evidence, and control families with distinct
-retention. A restore is not complete until alias, policy, count/hash reconciliation, erasure
-tombstones, and checkpoint consistency pass. Mapping changes use shadow indices and atomic read
-alias movement; workflows never reference physical indices.
+The shipped logical backup/restore path and its runbook are in
+[backup and recovery](backup-recovery.md). It exports every document in the institutional,
+memory, and evidence families, including tombstones and external versions, verifies a manifest
+digest before writing, restores only into an empty prefix, and re-verifies counts and digests.
+A real-OpenSearch round-trip test runs in CI.
+
+A restore is not complete until alias, policy, count/hash reconciliation, erasure tombstones,
+and checkpoint consistency pass. PostgreSQL, Kafka/consumer offsets, and OPA policy are not in
+the logical archive and must be protected separately. Mapping changes use shadow indices and
+atomic read alias movement; workflows never reference physical indices. High availability and
+cluster sizing remain Phase 2.

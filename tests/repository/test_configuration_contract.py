@@ -51,6 +51,7 @@ def test_verify_and_verify_ci_cover_the_ci_checks() -> None:
     ]
 
     assert "contracts" in tasks["verify"]
-    assert tasks["verify-ci"] == ["verify", "opa-test", "opa-parity"]
+    assert tasks["verify-ci"] == ["verify", "opa-test", "opa-parity", "opensearch-test"]
     assert tasks["opa-test"] == "python -m scripts.opa_gate opa-test"
     assert tasks["opa-parity"] == "python -m scripts.opa_gate opa-parity"
+    assert tasks["opensearch-test"] == "python -m scripts.opensearch_gate"

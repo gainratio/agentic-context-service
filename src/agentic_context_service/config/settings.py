@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     embedding_model: str = "all-MiniLM-L6-v2"
     signing_secret: SecretStr = Field(default_factory=_missing_signing_secret, min_length=32)
     demo_token: SecretStr | None = None
+    assistants: SecretStr | None = None
     demo_subject: str = "demo-analyst"
     demo_tenant_id: str = "demo-retail"
     demo_team_id: str = "pricing"

@@ -26,6 +26,14 @@ OPA_IMAGE: Final = (
     "3c350b0f3130e71000c43c859e1479d8bb9c693442e7e5180e59026b61c068a1"
 )
 OPA_PARITY_TEST: Final = "tests/integration/test_policy_parity.py"
+OPENSEARCH_IMAGE: Final = (
+    "opensearchproject/opensearch:3.8.0@sha256:"
+    "fafe3fc3587088674669235575aa166228c48bdb940294a8cdbbc1da75236a40"
+)
+REAL_OPENSEARCH_TESTS: Final = (
+    "tests/integration/test_real_opensearch.py",
+    "tests/integration/test_backup_restore.py",
+)
 SOURCE_ROOT: Final = "/src"
 LOCK_INPUTS: Final = ("pyproject.toml", "uv.lock")
 NODE_LOCK_INPUTS: Final = ("package.json", "package-lock.json")
@@ -158,19 +166,84 @@ def _rego_tests(source: dagger.Directory) -> dagger.Container:
     return _opa(source).with_exec(["/opa", "test", "/policies", "-v"])
 
 
-def _policy_parity(source: dagger.Directory) -> dagger.Container:
-    """Prove the offline StaticPolicy answers exactly like a real OPA server."""
-    server = (
+def _opa_service(source: dagger.Directory) -> dagger.Service:
+    return (
         _opa(source)
         .with_exposed_port(8181)
         .as_service(args=["/opa", "run", "--server", "--addr=0.0.0.0:8181", "/policies"])
     )
+
+
+def _policy_parity(source: dagger.Directory) -> dagger.Container:
+    """Prove the offline StaticPolicy answers exactly like a real OPA server."""
     return (
         _project(source)
-        .with_service_binding("opa", server)
+        .with_service_binding("opa", _opa_service(source))
         .with_env_variable("ACS_OPA_PARITY_URL", "http://opa:8181")
         .with_exec(
             ["uv", "run", "pytest", OPA_PARITY_TEST, "-m", "integration", "--force-enable-socket"]
+        )
+    )
+
+
+def _opensearch_service() -> dagger.Service:
+    return (
+        dag.container()
+        .from_(OPENSEARCH_IMAGE)
+        .with_env_variable("discovery.type", "single-node")
+        .with_env_variable("DISABLE_SECURITY_PLUGIN", "true")
+        .with_env_variable("OPENSEARCH_JAVA_OPTS", "-Xms512m -Xmx512m")
+        .with_exposed_port(9200)
+        .as_service()
+    )
+
+
+def _real_opensearch(source: dagger.Directory) -> dagger.Container:
+    """Run the shipped CDC/tombstone and backup/restore proofs against real OpenSearch."""
+    return (
+        _project(source)
+        .with_service_binding("opensearch", _opensearch_service())
+        .with_env_variable("ACS_TEST_OPENSEARCH_URL", "http://opensearch:9200")
+        .with_exec(
+            [
+                "uv",
+                "run",
+                "pytest",
+                *REAL_OPENSEARCH_TESTS,
+                "-m",
+                "integration",
+                "--force-enable-socket",
+            ]
+        )
+    )
+
+
+def _stack_benchmark(source: dagger.Directory) -> dagger.Container:
+    """Measure the production API path against real OPA and OpenSearch in CI."""
+    return (
+        _project(source)
+        .with_service_binding("opa", _opa_service(source))
+        .with_service_binding("opensearch", _opensearch_service())
+        .with_env_variable("ACS_TEST_OPA_URL", "http://opa:8181")
+        .with_env_variable("ACS_TEST_OPENSEARCH_URL", "http://opensearch:9200")
+        .with_exec(
+            [
+                "uv",
+                "run",
+                "python",
+                "-m",
+                "scripts.benchmark_stack",
+                "--iterations",
+                "20",
+                "--warmup",
+                "2",
+                "--documents",
+                "10",
+                "--embedder",
+                "deterministic",
+                "--output-dir",
+                "/benchmark",
+            ]
         )
     )
 
@@ -214,6 +287,8 @@ class AgenticContextService:
         await proof.with_exec(["uv", "run", "poe", "verify"]).sync()
         await _rego_tests(verified).sync()
         await _policy_parity(verified).sync()
+        await _real_opensearch(verified).sync()
+        await _stack_benchmark(verified).sync()
         return "Agentic Context Service canonical Dagger gate passed"
 
     @function

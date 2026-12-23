@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from hashlib import sha256
 from importlib import import_module
 from typing import Any, Protocol
@@ -37,6 +38,8 @@ class SentenceTransformerEmbedder:
     def __init__(self, model_id: str = "all-MiniLM-L6-v2") -> None:
         self._model_id = model_id
         self._model: Any | None = None
+        self._load_lock = threading.Lock()
+        self._encode_lock = threading.Lock()
 
     @property
     def model_id(self) -> str:
@@ -49,8 +52,15 @@ class SentenceTransformerEmbedder:
         return vector
 
     def _encode(self, text: str) -> tuple[float, ...]:
-        if self._model is None:
-            module = import_module("sentence_transformers")
-            self._model = module.SentenceTransformer(self._model_id)
-        encoded = self._model.encode(text, normalize_embeddings=True)
+        model = self._model or self._load_model()
+        # The optional torch model is not safe to encode from several threads at once.
+        with self._encode_lock:
+            encoded = model.encode(text, normalize_embeddings=True)
         return tuple(float(value) for value in encoded)
+
+    def _load_model(self) -> Any:
+        with self._load_lock:
+            if self._model is None:
+                module = import_module("sentence_transformers")
+                self._model = module.SentenceTransformer(self._model_id)
+            return self._model

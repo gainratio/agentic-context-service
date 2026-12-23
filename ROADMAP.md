@@ -9,7 +9,8 @@
 
 ## Phase 2 — Production credibility
 
-- HA, autoscaling, backup/restore, index lifecycle, shadow reindex, DR, and reconciliation.
+- HA, autoscaling, scheduled durable backups, index lifecycle, shadow reindex, DR, and
+  reconciliation. Verified logical backup/restore of the index families is shipped.
 - Reranker only if task-level evaluation demonstrates material improvement.
 - Governed memory correction, expiry, supersession, erasure, and approval.
 - SDKs, dashboards, load tests, signed policy bundles, and a production Helm example.

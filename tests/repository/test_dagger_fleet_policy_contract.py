@@ -170,6 +170,44 @@ def test_security_evidence_keeps_the_static_scan_and_cyclonedx_sbom() -> None:
         assert marker in body
 
 
+def test_real_opensearch_gate_runs_the_shipped_integration_proofs() -> None:
+    body = _function_body("_real_opensearch")
+    for marker in (
+        "_project(source)",
+        "with_service_binding('opensearch', _opensearch_service())",
+        "ACS_TEST_OPENSEARCH_URL",
+        "REAL_OPENSEARCH_TESTS",
+        "'-m', 'integration'",
+    ):
+        assert marker in body
+    service = _function_body("_opensearch_service")
+    for marker in (
+        "OPENSEARCH_IMAGE",
+        "DISABLE_SECURITY_PLUGIN",
+        "with_exposed_port(9200)",
+        "as_service()",
+    ):
+        assert marker in service
+    ci_method = next(method for method in _public_methods() if method.name == "ci")
+    assert "_real_opensearch(verified).sync()" in ast.unparse(ci_method)
+
+
+def test_stack_benchmark_gate_uses_real_opa_and_opensearch_services() -> None:
+    body = _function_body("_stack_benchmark")
+    for marker in (
+        "_project(source)",
+        "with_service_binding('opa', _opa_service(source))",
+        "with_service_binding('opensearch', _opensearch_service())",
+        "ACS_TEST_OPA_URL",
+        "ACS_TEST_OPENSEARCH_URL",
+        "scripts.benchmark_stack",
+        "'--embedder', 'deterministic'",
+    ):
+        assert marker in body
+    ci_method = next(method for method in _public_methods() if method.name == "ci")
+    assert "_stack_benchmark(verified).sync()" in ast.unparse(ci_method)
+
+
 def test_ui_keeps_the_real_locked_chromium_showcase_path() -> None:
     body = _function_body("_showcase")
     for marker in (

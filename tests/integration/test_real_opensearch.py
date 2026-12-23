@@ -14,6 +14,7 @@ from agentic_context_service.adapters.opensearch import (
     TombstoneRequest,
     UpsertRequest,
 )
+from agentic_context_service.testing.opensearch import wait_for_opensearch
 
 URL = os.getenv("ACS_TEST_OPENSEARCH_URL")
 pytestmark = [
@@ -29,6 +30,7 @@ pytestmark = [
 @pytest.mark.filterwarnings("ignore:enable_cleanup_closed ignored:DeprecationWarning")
 async def test_real_opensearch_tenant_isolation_and_tombstone() -> None:
     assert URL is not None
+    await wait_for_opensearch(URL)
     prefix = f"acs-it-{uuid.uuid4().hex[:10]}"
     client = AsyncOpenSearch(hosts=[URL])
     store = OpenSearchContextStore(client, index_prefix=prefix)

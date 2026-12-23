@@ -63,3 +63,28 @@ def test_committed_performance_report_is_green_within_its_budgets() -> None:
     assert metrics["p95_latency_ms"] <= budgets["p95_latency_ms"]
     assert metrics["p99_latency_ms"] <= budgets["p99_latency_ms"]
     assert 0 < metrics["peak_rss_mb"] <= budgets["peak_rss_mb"]
+
+
+@pytest.mark.performance
+def test_committed_production_stack_report_is_green_within_its_budgets() -> None:
+    report = json.loads((ROOT / "reports/performance-stack.json").read_text(encoding="utf-8"))
+    metrics = report["metrics"]
+    budgets = report["budgets"]
+
+    assert report["schema_version"] == "performance-stack-benchmark.v1"
+    assert report["mode"] == "live-stack-tcp-measured"
+    assert report["status"] == "PASS"
+    assert report["failed_budgets"] == []
+    assert report["measured_requests"] == report["queries_per_iteration"] * report["iterations"]
+    assert report["measured_requests"] >= 100
+    assert "real OPA" in report["composition"]
+    assert "real OpenSearch" in report["composition"]
+    assert "CdcNormalizer" in report["composition"]
+    assert "not a production SLO claim" in report["scope"]
+    assert metrics["p50_latency_ms"] <= metrics["p95_latency_ms"] <= metrics["p99_latency_ms"]
+    assert metrics["p95_latency_ms"] <= budgets["p95_latency_ms"]
+    assert metrics["p99_latency_ms"] <= budgets["p99_latency_ms"]
+    assert (
+        metrics["throughput_requests_per_second"] >= (budgets["min_throughput_requests_per_second"])
+    )
+    assert 0 < metrics["api_peak_rss_mb"] <= budgets["api_peak_rss_mb"]
