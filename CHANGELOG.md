@@ -5,6 +5,45 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Real-OpenSearch proofs now run in the canonical Dagger gate and in `make verify-ci`: the
+  shipped CDC/tombstone integration test and a backup/restore round-trip run against a pinned
+  OpenSearch service container. The local gate is `python -m scripts.opensearch_gate`.
+- Verified logical backup and restore for the institutional, memory, and evidence index
+  families (`scripts/backup_restore.py`), including tombstones and original external versions.
+  Restores require an empty target prefix and re-check counts, tombstone counts, and a manifest
+  SHA-256. The runbook covers what is backed up, what is not, restore procedure, and RPO/RTO
+  expectations in `docs/backup-recovery.md`.
+- Production-stack performance evidence: `scripts/benchmark_stack.py` projects CDC rows through
+  `CdcNormalizer` and `IndexerProcessor` into real OpenSearch, runs the production API core
+  against a real OPA server, and reports p50/p95/p99 latency, throughput, and API peak RSS.
+  `make benchmark-stack` regenerates `reports/performance-stack.*`; a small measured guard runs
+  in Dagger CI. The report is labeled local evidence, not a production SLO claim.
+- Multi-assistant identity: `ACS_ASSISTANTS` accepts a JSON array of per-assistant bearer tokens,
+  subjects, tenants, teams, and entitlements. The stock entry point resolves each token to its own
+  principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
+
+### Changed
+
+- The showcase workflow's check context is now `Showcase UI` (was `Chromium showcase proof`), so
+  branch protection can require the workflow's user-facing name.
+- CI documentation records why this consumer does not add an advanced CodeQL workflow: every
+  repository-authored workflow must remain checkout followed by one Dagger call, so a
+  `github/codeql-action` job would fail the fleet workflow contract. CodeQL default setup stays
+  disabled.
+- Dagger CI and `make verify-ci` documentation now describe the real-OpenSearch and
+  production-stack benchmark proofs.
+
+### Fixed
+
+- The optional `SentenceTransformerEmbedder` now loads its model once and serializes model
+  encoding across concurrent requests. Concurrent lazy loads and concurrent `encode` calls from
+  the API's thread pool could crash the server process, which the production-stack benchmark
+  exposed.
+- The real-OpenSearch test waits for cluster readiness without passing a string `timeout` that
+  the async OpenSearch client treated as a numeric HTTP timeout.
+
 ## [0.1.1] - 2026-12-23
 
 ### Added

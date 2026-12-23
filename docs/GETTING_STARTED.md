@@ -76,7 +76,9 @@ with at least 90% line and branch coverage (including the measured query-path la
 budget test), integration tests (one starts the demo command on a real port; the OPA comparison is
 skipped unless `ACS_OPA_PARITY_URL` is set), BDD scenarios, security scans (Bandit and pip-audit),
 and the offline retrieval evaluation. It takes about 20 seconds and needs no Docker. With Docker,
-`make verify-ci` adds the two OPA suites; those are the only checks `make verify` omits.
+`make verify-ci` adds the two OPA suites and the real-OpenSearch integration proofs (CDC
+tombstones plus a backup/restore round-trip); those are the checks `make verify` omits and they
+need Docker.
 `make benchmark` regenerates the measured performance report.
 
 It takes about 20 seconds. The test lines in a passing run look like this:
@@ -152,8 +154,8 @@ page shows, update `tests/e2e/demo.spec.mjs` and run `make ui`.
 - **CI checks** on every pull request: `Dagger` (it checks the exact commit, runs
   `python -m scripts.validate_contracts`, then `make verify` in a container, then `opa test
   policies/` and a check that the offline policy stand-in answers exactly like a real OPA server),
-  `Chromium showcase proof` (the `make ui` browser tests), `Security evidence` (an SBOM and
-  Bandit), and `GitGuardian Security Checks` (secret scanning). Run `make verify-ci` locally with
+  `Showcase UI` (the `make ui` browser tests), `Security evidence` (an SBOM and Bandit), and
+  `GitGuardian Security Checks` (secret scanning). Run `make verify-ci` locally with
   Docker to mirror the complete set.
 - **Reviewers look for** a test that failed before the change, no drop below 90% coverage, thin
   API routes with logic in `application/`, no new way for a caller's filters to widen what policy

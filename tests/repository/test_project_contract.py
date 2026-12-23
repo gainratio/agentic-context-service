@@ -211,6 +211,16 @@ def test_opa_image_property_rejects_amd64_only_or_unpinned_tags(image: str) -> N
     assert not MULTI_ARCH_OPA.fullmatch(image)
 
 
+def test_dagger_real_opensearch_uses_the_compose_image_digest() -> None:
+    image = str(_compose_services()["opensearch"]["image"])
+    digest = image.rsplit("@", 1)[1]
+    main = (ROOT / ".dagger/src/agentic_context_service_ci/main.py").read_text()
+
+    assert digest.removeprefix("sha256:") in main, (
+        "the Dagger OpenSearch service drifted from the Compose pin"
+    )
+
+
 def test_local_opa_healthcheck_execs_the_opa_binary_without_a_shell() -> None:
     healthcheck = _compose_services()["opa"]["healthcheck"]
     assert isinstance(healthcheck, dict)

@@ -1,0 +1,38 @@
+{
+  "budgets": {
+    "api_peak_rss_mb": 2048.0,
+    "min_throughput_requests_per_second": 1.0,
+    "p95_latency_ms": 2000.0,
+    "p99_latency_ms": 4000.0
+  },
+  "composition": "production API core (FastAPI over uvicorn, HMAC request verification, GovernedContextService), real OPA server, real OpenSearch index families, embedder all-MiniLM-L6-v2; documents projected with CdcNormalizer + IndexerProcessor; showcase Kafka consumer omitted",
+  "concurrency": 4,
+  "documents": 40,
+  "environment": {
+    "cpu_count": 18,
+    "embedder": "sentence-transformer",
+    "machine": "arm64",
+    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+    "processor": "arm",
+    "python": "3.14.9"
+  },
+  "failed_budgets": [],
+  "generated_at": "2026-12-23T18:45:28.233593+00:00",
+  "iterations": 100,
+  "measured_requests": 300,
+  "metrics": {
+    "api_peak_rss_mb": 668.891,
+    "max_latency_ms": 87.244,
+    "p50_latency_ms": 45.869,
+    "p95_latency_ms": 59.84,
+    "p99_latency_ms": 72.646,
+    "throughput_requests_per_second": 84.765
+  },
+  "mode": "live-stack-tcp-measured",
+  "path": "POST /v1/context:retrieve",
+  "queries_per_iteration": 3,
+  "schema_version": "performance-stack-benchmark.v1",
+  "scope": "single-node OPA and OpenSearch containers plus one API process on one machine; local performance evidence, not a production SLO claim",
+  "status": "PASS",
+  "warmup_iterations": 3
+}

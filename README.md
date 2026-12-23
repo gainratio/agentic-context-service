@@ -259,17 +259,20 @@ returns the top passages with their sources and ages.
   `transformers` 5.17.0 and `wcmatch` 11.0.1 and is stale.
 - **It is not a chat app or a framework for building assistants.** It is the lookup your
   assistant calls.
-- **It knows one assistant out of the box.** The stock entry point (`bootstrap.py`) accepts a
-  single token, `ACS_DEMO_TOKEN`, and has no setting for more. To give each of your assistants
-  its own identity, implement `BearerAuthenticator` from
-  [`api/request_context.py`](src/agentic_context_service/api/request_context.py) (for example,
-  one that validates your identity provider's tokens) and pass it to
+- **It ships with static bearer tokens, not a full identity provider.** The stock entry point
+  accepts one token (`ACS_DEMO_TOKEN`) or a JSON array of per-assistant tokens (`ACS_ASSISTANTS`),
+  each with its own subject, tenant, teams, and entitlements. Those tokens are shared secrets
+  checked after the signed request headers. For SSO, short-lived credentials, or a real identity
+  provider, implement `BearerAuthenticator` from
+  [`api/request_context.py`](src/agentic_context_service/api/request_context.py) and pass it to
   `create_app(authenticator=...)` from your own entry point.
 - **It is not the source of truth.** Your databases are. The index is updated a moment after the
   database changes, not in the same transaction.
 - **The local stack is for trying it, not for production.** It turns off TLS, private
-  networking, and OpenSearch's per-document security so it runs on a laptop. There is no high
-  availability, backup and restore, or load testing yet. See the [roadmap](ROADMAP.md).
+  networking, and OpenSearch's per-document security so it runs on a laptop. It is a single node,
+  with no high availability or automated snapshot schedule. A verified logical backup/restore
+  path is shipped and tested; its limits and runbook are in
+  [backup and recovery](docs/backup-recovery.md). See the [roadmap](ROADMAP.md).
 - **The offline demo and the terminal quickstart match words only.** Search by meaning needs
   the full stack below. The offline demo also cannot store assistant memory.
 - **It cannot protect you from a compromised server or operator**, or from what an AI provider
@@ -318,10 +321,12 @@ make verify
 
 `make verify` runs the repository checks CI runs inside its container: lint, strict type checks,
 contract validation, tests with at least 90% coverage, security scans, and a retrieval-quality
-evaluation. It takes about 20 seconds and needs no Docker. CI also runs `opa test policies/` and
-the 11,520-input real-OPA parity suite; `make verify-ci` runs those two locally through Docker,
-so it mirrors the full CI checks. The tests ignore any `.env` file, so it is safe to run after the
-quickstart above. `make benchmark` regenerates the measured query-path performance report.
+evaluation. It takes about 20 seconds and needs no Docker. CI also runs `opa test policies/`,
+the 11,520-input real-OPA parity suite, and the real-OpenSearch CDC and backup/restore proofs;
+`make verify-ci` runs those locally through Docker, so it mirrors the full CI checks. The tests
+ignore any `.env` file, so it is safe to run after the quickstart above. `make benchmark`
+regenerates the measured offline query-path report, and `make benchmark-stack` does the same for
+the production API path against real OPA and OpenSearch containers.
 `make ui` runs the browser tests for the demo page and the dashboard.
 [Getting started for developers](docs/GETTING_STARTED.md) covers prerequisites, a map of the
 code, and a walkthrough of a first change.
@@ -335,8 +340,12 @@ code, and a walkthrough of a first change.
 - [Five-minute architecture](docs/architecture/README.md): the design rules on one page.
 - [Interactive architecture map](docs/architecture/index.html): a guided visual tour.
 - [Performance evidence](reports/performance.md): measured query-path latency and process peak RSS.
+- [Production-stack performance](reports/performance-stack.md): measured latency, throughput, and
+  API peak RSS with real OPA and OpenSearch; local evidence, not a production SLO.
 - [Specification](docs/specification.md): the full engineering contract and acceptance criteria.
 - [Operations](docs/operations.md): health checks and what to do when something breaks.
+- [Backup and recovery](docs/backup-recovery.md): what is backed up, restore procedure, RPO/RTO,
+  and what remains for HA.
 - [Threat model](docs/threat-model/README.md): what is protected and what is not.
 - [Design decisions](docs/adr/): one short record per decision.
 - [API contract](packages/contracts/openapi.yaml): the OpenAPI definition.

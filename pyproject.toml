@@ -142,14 +142,16 @@ dependency-audit = "pip-audit --cache-dir .artifacts/pip-audit-cache"
 security = ["bandit", "dependency-audit"]
 eval = "python -m scripts.evaluate"
 benchmark = "python -m scripts.benchmark"
+benchmark-stack = "python -m scripts.benchmark_stack"
 contracts = "python -m scripts.validate_contracts"
 opa-test = "python -m scripts.opa_gate opa-test"
 opa-parity = "python -m scripts.opa_gate opa-parity"
+opensearch-test = "python -m scripts.opensearch_gate"
 ui-install = [{ cmd = "npm ci" }, { cmd = "npm run install:browser" }]
 ui = { cmd = "npm run test:ui" }
 lint = ["format-check", "lint-check", "typecheck", "complexity"]
 verify = ["lint", "contracts", "unit", "integration", "bdd", "security", "eval"]
-verify-ci = ["verify", "opa-test", "opa-parity"]
+verify-ci = ["verify", "opa-test", "opa-parity", "opensearch-test"]
 docker-memory-check = "python -m scripts.check_docker_memory"
 compose-up = "docker compose -f deploy/compose/docker-compose.yml up -d --wait"
 up = ["docker-memory-check", "compose-up"]
