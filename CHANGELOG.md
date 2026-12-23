@@ -5,9 +5,41 @@ versioning.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
+### Added
+
+- Real measured query-path performance evidence: `scripts/benchmark.py` replays the checked-in
+  evaluation corpus through the signed `POST /v1/context:retrieve` route using the production
+  FastAPI app, HMAC verification, and `GovernedContextService` with `StaticPolicy`, then records
+  p50/p95/p99 latency and process peak RSS. Generated evidence lives in `reports/performance.*`,
+  `make benchmark` regenerates it, and a budget test runs in `make verify`.
+- `make verify-ci`, `opa-test`, and `opa-parity` run the same pinned OPA image, Rego test suite,
+  and 11,520-input real-OPA parity suite that Dagger runs. `make verify` now also runs
+  `scripts.validate_contracts`, so the local checks cover the repository gate except those two
+  OPA suites.
+- `.env.example` and the architecture configuration table document every `ACS_*` setting plus
+  `OPENROUTER_API_KEY` and `OTEL_EXPORTER_OTLP_ENDPOINT`, with safe defaults and purpose.
+
 ### Changed
 
-- Renamed `AGENTS.md` to canonical `CLAUDE.md` and added `## Under the hood (for developers)` source-layout overview in `README.md`.
+- Renamed `AGENTS.md` to canonical `CLAUDE.md` and added `## Under the hood (for developers)`
+  source-layout overview in `README.md`.
+- The offline evaluation now labels its latency rows as corpus inputs
+  (`corpus_latency_ms`, `p50_corpus_latency_ms`, `p95_corpus_latency_ms`) instead of presenting
+  them as measurements.
+- `README.md` and `docs/ARCHITECTURE.md` state that v0.1.1 is the current tagged release and
+  that v0.1.0 is stale; the package and API version are now 0.1.1.
+- Architecture-map links in the README point at the paths they name (`src/`, `policies/`,
+  `connectors/`, `deploy/`).
+- Documented the CPU-`torch` `pip-audit` limitation, recorded the reason for the `PLR0913`
+  suppression in `showcase_events.py`, and aligned the developer/agent instructions with the
+  new local check.
+
+### Security
+
+- v0.1.1 supersedes the v0.1.0 tag, whose lockfile pins vulnerable `transformers` 5.17.0 and
+  `wcmatch` 11.0.1. Use v0.1.1 or later.
 
 ## [0.1.0] - 2026-11-10
 

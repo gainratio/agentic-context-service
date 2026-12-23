@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from agentic_context_service import __version__
 from agentic_context_service.adapters.observability import (
     emit_retrieval_audit,
     metrics_payload,
@@ -63,7 +64,7 @@ def create_app(
     showcase_writer: ShowcaseSourceWriter | None = None,
 ) -> FastAPI:
     """Build the transport with explicit dependencies for tests and production."""
-    app = FastAPI(title="Agentic Context Service", version="0.1.0")
+    app = FastAPI(title="Agentic Context Service", version=__version__)
     _register_error_handlers(app)
     verifier = RequestContextVerifier(signing_secret, authenticator=authenticator)
     trusted_context = _trusted_context(verifier)

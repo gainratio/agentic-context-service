@@ -4,7 +4,7 @@ Canonical agent instructions for `gainratio/agentic-context-service`. Follow the
 
 ## Status & Portfolio Pointers
 
-- **Package version:** `0.1.0` (`pyproject.toml`, Python `>=3.13`, MIT)
+- **Package version:** `0.1.1` (`pyproject.toml`, Python `>=3.13`, MIT)
 - **Portfolio hub:** `https://open-source.gainratio.com/agentic-context-service/`
 - **Portfolio engineering standard §8 (WASM):** Not applicable — Python 3.13 FastAPI service backed by OpenSearch, OPA, Redpanda, and PostgreSQL CDC; zero WASM modules.
 - **Portfolio engineering standard §3.1–§3.4:**
@@ -41,7 +41,9 @@ Run `uv run poe verify` (or `make verify`) before every commit:
 ## Commands
 
 ```sh
-uv run poe verify      # full local gate: ruff, mypy, xenon A, unit, integration, bdd, bandit, pip-audit, eval
+uv run poe verify      # local checks: ruff, mypy, xenon A, contracts, unit, integration, bdd, bandit, pip-audit, eval
+uv run poe verify-ci   # verify plus opa test and the 11,520-input parity suite (needs Docker)
+make benchmark         # regenerate reports/performance.* on the measured query path
 make demo              # launch offline multi-tenant browser demo (no Docker or API key)
 make up && make seed   # start full Docker Compose CDC + OpenSearch + OPA stack (requires >=4 GiB Docker RAM)
 ```

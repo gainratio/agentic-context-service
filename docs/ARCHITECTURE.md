@@ -114,8 +114,10 @@ status. Other routes: `POST /v1/context:batchRetrieve`, `POST /v1/memories`,
 - **Not protected:** a compromised host or operator, and anything the model provider you opt into
   does with the data sent to it. The local Compose stack disables some production controls (TLS,
   private networking, OpenSearch document/field security) to stay runnable on a laptop.
-- **Verify a release:** no release has been tagged yet. To check a commit, run the same check CI
-  runs (`make verify`).
+- **Verify a release:** v0.1.1 is the current tagged release and v0.1.0 is stale (it pins
+  vulnerable `transformers` 5.17.0 and `wcmatch` 11.0.1). Check out a tagged commit, then run
+  `make verify` and, with Docker, `make verify-ci` to add the OPA Rego tests and the
+  11,520-input parity suite CI runs.
 
 Read the [threat model](threat-model/README.md). See [SECURITY.md](../SECURITY.md) for reporting a
 vulnerability.
@@ -201,22 +203,40 @@ The local demo transaction adapter is a no-op; it never creates a real order.
 
 ## Configuration
 
-All settings are `ACS_`-prefixed environment variables, loaded from an ignored `.env`
-(template: [`.env.example`](../.env.example)). Secrets go only in `.env`, never in the repository.
+Settings are environment variables loaded from an ignored `.env` (template:
+[`.env.example`](../.env.example)). Secrets go only in `.env`, never in the repository. Most use
+the `ACS_` prefix; `OPENROUTER_API_KEY` and `OTEL_EXPORTER_OTLP_ENDPOINT` keep their standard
+names. The table lists every knob with its safe default.
 
 | Variable | Default | What it changes |
 | --- | --- | --- |
-| `ACS_SIGNING_SECRET` | required (at least 32 characters) | Key for signed workload-context headers |
+| `ACS_ENVIRONMENT` | `development` | Deployment environment label used in request identity and policy |
 | `ACS_OPENSEARCH_URL` | `http://localhost:9200` | Search index endpoint |
 | `ACS_OPA_URL` | `http://localhost:8181` | Policy decision endpoint |
-| `ACS_KAFKA_BOOTSTRAP_SERVERS` | `localhost:19092` | CDC event stream |
+| `ACS_OPENSEARCH_INDEX_PREFIX` | `context` | Index and alias prefix (lowercase letters, digits, hyphens) |
+| `ACS_REQUEST_TIMEOUT_SECONDS` | `2.0` | OPA request timeout, at most 30 seconds |
 | `ACS_EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Embedding model for semantic search |
+| `ACS_SIGNING_SECRET` | required (at least 32 characters) | HMAC key for signed workload-context headers |
+| `ACS_DEMO_TOKEN` | required by the stock entry point | Bearer token for the local demo principal |
+| `ACS_DEMO_SUBJECT` | `demo-analyst` | Subject of the single demo principal |
+| `ACS_DEMO_TENANT_ID` | `demo-retail` | Tenant of the demo principal |
+| `ACS_DEMO_TEAM_ID` | `pricing` | Team of the demo principal |
+| `ACS_DEMO_ENTITLEMENTS` | `pricing-analysis,fulfillment-analysis,customer-support,memory-management` | Comma-separated entitlements for the demo principal |
+| `ACS_KAFKA_BOOTSTRAP_SERVERS` | `localhost:19092` | CDC event stream |
+| `ACS_KAFKA_TOPICS` | `catalog.public.pricing_rules,fulfillment.public.fulfillment_rules` | Allowlisted CDC topics |
+| `ACS_KAFKA_GROUP_ID` | `agentic-context-indexer-v1` | Indexer consumer group |
+| `ACS_KAFKA_DLQ_TOPIC` | `context.dlq` | Dead-letter topic for failed CDC events |
+| `ACS_SHOWCASE_EVENTS_TOPIC` | `context.showcase.events` | Display-safe showcase event topic |
+| `ACS_SHOWCASE_KAFKA_GROUP_ID` | `agentic-context-showcase-v1` | Showcase consumer group |
+| `ACS_SHOWCASE_DATABASE_DSN` | unset | Optional PostgreSQL DSN for showcase persistence; Compose sets it |
 | `ACS_SHOWCASE_AGENT_MODE` | `deterministic` | `deep` enables the optional live model proposal |
 | `ACS_AGENT_MODEL` | unset | `openrouter:` model identifier for `deep` mode |
-| `OPENROUTER_API_KEY` | unset | Your provider key for `deep` mode |
+| `OPENROUTER_API_KEY` | unset | Provider key for `deep` mode |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Optional OTLP gRPC endpoint for traces |
 
-The full list lives in
-[`settings.py`](../src/agentic_context_service/config/settings.py).
+All settings are defined in
+[`settings.py`](../src/agentic_context_service/config/settings.py), except the standard-named
+OTLP endpoint, which [`bootstrap.py`](../src/agentic_context_service/bootstrap.py) reads directly.
 
 ## What leaves your machines
 
@@ -227,9 +247,10 @@ configure, with your own key.
 
 ## Shipped and planned
 
-**Shipped** (on `main`; no tagged release yet): hybrid retrieval with permissions, citations, and
+**Shipped** (v0.1.1 and current `main`): hybrid retrieval with permissions, citations, and
 freshness; the PostgreSQL → Debezium → Redpanda → OpenSearch projection; non-authoritative memory;
-the local Compose showcase; offline evaluation evidence; and the bounded agent examples.
+the local Compose showcase; offline fixture and measured query-path evidence; and the bounded
+agent examples.
 
 **Planned (not shipped):** high availability, backup/restore and disaster recovery, a reranker
 (only if evaluation shows material gains), memory correction and erasure, SDKs, load tests, signed

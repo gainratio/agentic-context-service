@@ -143,17 +143,24 @@ def test_try_it_starts_the_browser_demo_and_names_its_mode() -> None:
     assert "http://127.0.0.1:8090/demo/" in try_it
 
 
-def test_status_is_honest_about_the_untagged_pre_release() -> None:
+def test_status_is_honest_about_the_tagged_release() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"].startswith("0.")
+    version = project["version"]
     limits = _section("## What it does not do")
+    assert version.startswith("0.")
     assert "Beta" in limits
     assert "not published to PyPI" in limits
+    assert f"Version {version} is the current tagged release" in limits
+    assert "no tagged release" not in limits
+    assert "v0.1.0" in limits
+    assert "stale" in limits
 
 
 def test_develop_links_the_getting_started_guide() -> None:
     develop = _section("## Develop")
     assert "make verify" in develop
+    assert "make verify-ci" in develop
+    assert "same checks as CI" not in develop
     assert "](docs/GETTING_STARTED.md)" in develop
 
 
@@ -167,6 +174,19 @@ def test_architecture_map_is_linked_and_its_source_exists() -> None:
     assert f"]({ARCHITECTURE_MAP})" in README
     assert (ROOT / ARCHITECTURE_MAP).is_file()
     assert (ROOT / ARCHITECTURE_SOURCE).is_file()
+
+
+@pytest.mark.parametrize(
+    ("label", "target"),
+    [
+        ("src/agentic_context_service/", "src/agentic_context_service/"),
+        ("policies/", "policies/"),
+        ("connectors/", "connectors/"),
+        ("deploy/", "deploy/"),
+    ],
+)
+def test_architecture_map_links_point_at_what_they_name(label: str, target: str) -> None:
+    assert f"[`{label}`]({target})" in README
 
 
 def test_license_section_says_mit() -> None:

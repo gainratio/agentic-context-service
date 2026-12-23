@@ -62,21 +62,24 @@ There is also a terminal-only check that needs no server:
 uv run python examples/quickstart/governed_retrieval.py
 ```
 
-## 3. The full check (the same thing CI runs)
+## 3. The full check (what CI runs)
 
 ```bash
 make verify
 ```
 
-CI runs this same task (`uv run poe verify`) inside a Dagger container. It runs, in order:
-formatting and lint (Ruff), strict type checks (mypy), a complexity limit (xenon, grade A),
-unit and contract tests with at least 90% line and branch coverage (including the measured
-query-path latency and peak-RSS budget test), integration tests (one starts the demo command on a
-real port; the OPA comparison is skipped locally and runs in CI), BDD scenarios, security scans
-(Bandit and pip-audit), and the offline retrieval evaluation. `make benchmark` regenerates the
-measured performance report; the budget test in `make verify` reads the same query path.
+CI runs the same checks inside a Dagger container: it checks the exact commit, runs
+`python -m scripts.validate_contracts`, then `uv run poe verify`, then `opa test policies/` and
+the 11,520-input real-OPA parity suite. `make verify` runs formatting and lint (Ruff), strict type
+checks (mypy), a complexity limit (xenon, grade A), contract validation, unit and contract tests
+with at least 90% line and branch coverage (including the measured query-path latency and peak-RSS
+budget test), integration tests (one starts the demo command on a real port; the OPA comparison is
+skipped unless `ACS_OPA_PARITY_URL` is set), BDD scenarios, security scans (Bandit and pip-audit),
+and the offline retrieval evaluation. It takes about 20 seconds and needs no Docker. With Docker,
+`make verify-ci` adds the two OPA suites; those are the only checks `make verify` omits.
+`make benchmark` regenerates the measured performance report.
 
-It took 13 to 18 seconds. The test lines in a passing run look like this:
+It took 13 to 18 seconds before the measured benchmark test was added. The test lines in a passing run look like this:
 
 ```text
 ====================== 323 passed, 5 deselected in 2.97s =======================
@@ -148,9 +151,10 @@ page shows, update `tests/e2e/demo.spec.mjs` and run `make ui`.
   `chore/...`. Commit messages use the same prefixes (`fix: require deep agent tool calls ...`).
 - **CI checks** on every pull request: `Dagger` (it checks the exact commit, runs
   `python -m scripts.validate_contracts`, then `make verify` in a container, then `opa test
-  policies/` and a check that the offline policy stand-in answers exactly like a real OPA server), `Chromium showcase
-  proof` (the `make ui` browser tests), `Security evidence` (an SBOM and Bandit), and
-  `GitGuardian Security Checks` (secret scanning).
+  policies/` and a check that the offline policy stand-in answers exactly like a real OPA server),
+  `Chromium showcase proof` (the `make ui` browser tests), `Security evidence` (an SBOM and
+  Bandit), and `GitGuardian Security Checks` (secret scanning). Run `make verify-ci` locally with
+  Docker to mirror the complete set.
 - **Reviewers look for** a test that failed before the change, no drop below 90% coverage, thin
   API routes with logic in `application/`, no new way for a caller's filters to widen what policy
   allows, and no tokens, secrets, or raw sensitive queries in logs. Use synthetic data only.
