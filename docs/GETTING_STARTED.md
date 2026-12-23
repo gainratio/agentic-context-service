@@ -79,12 +79,12 @@ and the offline retrieval evaluation. It takes about 20 seconds and needs no Doc
 `make verify-ci` adds the two OPA suites; those are the only checks `make verify` omits.
 `make benchmark` regenerates the measured performance report.
 
-It took 13 to 18 seconds before the measured benchmark test was added. The test lines in a passing run look like this:
+It takes about 20 seconds. The test lines in a passing run look like this:
 
 ```text
-====================== 323 passed, 5 deselected in 2.97s =======================
-================= 1 passed, 2 skipped, 55 deselected in 1.25s ==================
-============================== 2 passed in 0.65s ===============================
+====================== 342 passed, 5 deselected in 3.45s =======================
+================= 1 passed, 2 skipped, 55 deselected in 0.98s ==================
+============================== 2 passed in 0.71s ===============================
 Evaluation PASS: 3 queries -> .../reports/evaluation.json
 ```
 

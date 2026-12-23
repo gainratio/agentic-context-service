@@ -64,12 +64,14 @@ def _mount() -> str:
 
 
 def _run(argv: Sequence[str], *, env: Mapping[str, str] | None = None) -> int:
-    return subprocess.run(list(argv), check=False, env=env).returncode
+    # Callers assemble fixed argv from the pinned image and repository check names.
+    return subprocess.run(list(argv), check=False, env=env).returncode  # nosec B603
 
 
 def _start_server(docker: str, image: str) -> tuple[str, str]:
     name = f"acs-opa-parity-{uuid.uuid4().hex[:12]}"
-    started = subprocess.run(  # nosec B603 - fixed argv built from the repository image pin
+    # Fixed argv, with the image read from the repository's Compose pin.
+    started = subprocess.run(  # nosec B603
         [
             docker,
             "run",
@@ -104,7 +106,8 @@ def _start_server(docker: str, image: str) -> tuple[str, str]:
 
 
 def _published_port(docker: str, name: str) -> str:
-    published = subprocess.run(
+    # Fixed argv: docker port followed by the container name this script created.
+    published = subprocess.run(  # nosec B603
         [docker, "port", name, CONTAINER_PORT],
         capture_output=True,
         text=True,
@@ -124,7 +127,9 @@ def _wait_ready(port: str) -> None:
     while time.monotonic() < deadline:
         try:
             # Localhost health endpoint created by this script's own container.
-            with urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as response:
+            with urlopen(  # nosec B310
+                f"http://127.0.0.1:{port}/health", timeout=1
+            ) as response:
                 if response.status == HTTPStatus.OK:
                     return
         except (URLError, OSError):
@@ -133,7 +138,10 @@ def _wait_ready(port: str) -> None:
 
 
 def _stop(docker: str, name: str) -> None:
-    subprocess.run([docker, "stop", name], capture_output=True, text=True, check=False)
+    # Fixed argv: docker stop followed by the container name this script created.
+    subprocess.run(  # nosec B603
+        [docker, "stop", name], capture_output=True, text=True, check=False
+    )
 
 
 def run_opa_test(docker: str, image: str) -> int:
