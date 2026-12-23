@@ -1,0 +1,65 @@
+"""The measured query-path benchmark runs in the gate and enforces its budgets."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.performance
+def test_real_query_path_stays_within_latency_and_memory_budgets(tmp_path: Path) -> None:
+    # Given: the corpus is replayed through the real FastAPI/HMAC/policy path in a child process.
+    result = subprocess.run(  # nosec B603 - fixed interpreter and repository module
+        [
+            sys.executable,
+            "-m",
+            "scripts.benchmark",
+            "--iterations",
+            "20",
+            "--warmup",
+            "2",
+            "--output-dir",
+            str(tmp_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # Then: every request passed and the measured p95, p99, and peak RSS stay under budget.
+    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+    report = json.loads((tmp_path / "performance.json").read_text(encoding="utf-8"))
+    metrics = report["metrics"]
+    budgets = report["budgets"]
+    assert report["status"] == "PASS"
+    assert report["failed_budgets"] == []
+    assert report["measured_requests"] == 60
+    assert metrics["p50_latency_ms"] <= metrics["p95_latency_ms"]
+    assert metrics["p95_latency_ms"] <= metrics["p99_latency_ms"]
+    assert metrics["p95_latency_ms"] <= budgets["p95_latency_ms"]
+    assert metrics["p99_latency_ms"] <= budgets["p99_latency_ms"]
+    assert metrics["peak_rss_mb"] <= budgets["peak_rss_mb"]
+
+
+@pytest.mark.performance
+def test_committed_performance_report_is_green_within_its_budgets() -> None:
+    report = json.loads((ROOT / "reports/performance.json").read_text(encoding="utf-8"))
+    metrics = report["metrics"]
+    budgets = report["budgets"]
+
+    assert report["schema_version"] == "performance-benchmark.v1"
+    assert report["status"] == "PASS"
+    assert report["failed_budgets"] == []
+    assert report["measured_requests"] == report["queries_per_iteration"] * report["iterations"]
+    for name in ("p50_latency_ms", "p95_latency_ms", "p99_latency_ms"):
+        assert metrics[name] > 0
+    assert metrics["p95_latency_ms"] <= budgets["p95_latency_ms"]
+    assert metrics["p99_latency_ms"] <= budgets["p99_latency_ms"]
+    assert 0 < metrics["peak_rss_mb"] <= budgets["peak_rss_mb"]

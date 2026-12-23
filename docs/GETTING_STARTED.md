@@ -70,10 +70,11 @@ make verify
 
 CI runs this same task (`uv run poe verify`) inside a Dagger container. It runs, in order:
 formatting and lint (Ruff), strict type checks (mypy), a complexity limit (xenon, grade A),
-unit and contract tests with at least 90% line and branch coverage, integration tests (one of
-them starts the demo command on a real port; the OPA comparison is skipped locally and runs in
-CI), BDD scenarios, security scans (Bandit and
-pip-audit), and the offline retrieval evaluation.
+unit and contract tests with at least 90% line and branch coverage (including the measured
+query-path latency and peak-RSS budget test), integration tests (one starts the demo command on a
+real port; the OPA comparison is skipped locally and runs in CI), BDD scenarios, security scans
+(Bandit and pip-audit), and the offline retrieval evaluation. `make benchmark` regenerates the
+measured performance report; the budget test in `make verify` reads the same query path.
 
 It took 13 to 18 seconds. The test lines in a passing run look like this:
 
