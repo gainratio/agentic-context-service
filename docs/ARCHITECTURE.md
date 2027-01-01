@@ -1,8 +1,9 @@
 # Architecture
 
-How Agentic Context Service is built, what it promises, and how those promises are checked.
-Start with the [README](../README.md) if you have not run the quickstart yet. For a shorter tour
-with the design rules, see the [five-minute architecture](architecture/README.md) and the
+This page explains how Agentic Context Service works, how to call it from your own code, how to run
+the full version in Docker, and what every setting does. If you haven't run the demo yet, start with
+the [README](../README.md#try-it). For a shorter tour, see the
+[five-minute architecture](architecture/README.md) or the
 [interactive architecture map](architecture/index.html).
 
 ## The data path
@@ -62,6 +63,134 @@ import no vendor library. See [ADR 0001](adr/0001-hexagonal-context-plane.md).
   [retail pricing agent](../examples/retail-pricing-agent/README.md) and the
   [fulfillment agent](../examples/fulfillment-agent/README.md).
 - Produce reproducible retrieval-quality evidence from a checked-in corpus with `make eval`.
+
+## Use it in your own code
+
+Your assistant calls the service over HTTP: one `POST /v1/context:retrieve` per question. Any
+language works (the signature recipe is below). In Python you need an HTTP client and, for local
+testing, this package's request signer. The package is the whole server, about 50 dependencies,
+so in production you may prefer to compute the signature yourself:
+
+```bash
+pip install httpx "agentic-context-service @ git+https://github.com/gainratio/agentic-context-service"
+```
+
+With `make demo` running, this is a complete pricing-assistant client
+([`examples/client/ask_the_service.py`](../examples/client/ask_the_service.py)):
+
+```python
+"""Ask the service for context the way your AI assistant would.
+
+Start the service with `make demo`, then in a second terminal run:
+    uv run python examples/client/ask_the_service.py
+"""
+
+import asyncio
+import time
+import uuid
+
+import httpx
+
+from agentic_context_service.api.request_context import RequestContextSigner
+
+SERVICE_URL = "http://127.0.0.1:8090"
+# The demo's signing key. In production your API gateway holds the key and signs for you.
+SIGNING_KEY = b"offline-demo-signing-key-not-for-production"
+
+
+def signed_headers() -> dict[str, str]:
+    headers = {
+        "Authorization": "Bearer pricing-assistant-token",  # who is asking
+        "X-Team-ID": "pricing",
+        "X-App-ID": "pricing-assistant",
+        "X-Workflow-ID": "price-check",
+        "X-Workflow-Revision": "v1",
+        "X-Agent-ID": "pricing-assistant",
+        "X-Environment": "development",
+        "X-Cost-Center": "retail",
+        "X-Request-ID": str(uuid.uuid4()),
+        "X-Trace-ID": uuid.uuid4().hex,
+        "X-ACS-Timestamp": str(int(time.time())),
+    }
+    headers["X-ACS-Signature"] = RequestContextSigner(SIGNING_KEY).sign(headers)
+    return headers
+
+
+async def ask(client: httpx.AsyncClient, question: str) -> list[dict]:
+    response = await client.post(
+        "/v1/context:retrieve",
+        headers=signed_headers(),
+        json={
+            "query": question,
+            "purpose": "pricing-analysis",  # the job this answer is for
+            "corpora": ["pricing", "product", "approved-decisions"],
+            "filters": {},
+            "retrieval": {
+                "mode": "lexical",
+                "candidate_limit": 20,
+                "result_limit": 3,
+                "max_context_tokens": 2000,
+            },
+        },
+    )
+    response.raise_for_status()
+    return response.json()["results"]
+
+
+async def main(client: httpx.AsyncClient) -> None:
+    for result in await ask(client, "What is the discount limit for NS-100?"):
+        citation = result["citation"]
+        print(result["text"])
+        print(f"  from {citation['source_uri']} version {citation['source_version']}")
+
+
+async def run() -> None:
+    async with httpx.AsyncClient(base_url=SERVICE_URL) as client:
+        await main(client)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())
+```
+
+It prints:
+
+```text
+NS-100 discount limit: at most 20% off list price without pricing-lead approval.
+  from postgres://catalog/pricing_rules/NS-100 version 7
+NS-100 is a waterproof trail running shoe, sizes 6 to 13, list price $120.
+  from postgres://catalog/products/NS-100-product version 3
+Approved promotion: NS-100 is 15% off until October 31. Support may quote this price.
+  from postgres://decisions/promotions/PROMO-88 version 1
+```
+
+What to know when you wire it into a real assistant:
+
+- **The headers say who is asking and for which job.** The bearer token identifies the
+  assistant. The service decides what it may see from the token and the `purpose`, never from
+  anything else the caller claims.
+- **The signature normally comes from your API gateway.** In production your gateway holds the
+  key, so assistants never see it. The demo key above is only for the demo. In any language:
+  take these 11 headers in this order, `authorization`, `x-team-id`, `x-app-id`,
+  `x-workflow-id`, `x-workflow-revision`, `x-agent-id`, `x-environment`, `x-cost-center`,
+  `x-request-id`, `x-trace-id`, `x-acs-timestamp`; write each as `name:value` (lowercase name,
+  trimmed value); join them with `\n`; and send the hex HMAC-SHA256 of that text as
+  `X-ACS-Signature`. The timestamp is Unix seconds. The service refuses a signature older than
+  five minutes or more than 30 seconds in the future. The shared key must be at least 32 bytes.
+- **Each result carries its evidence.** `citation` names the source system, record, and version;
+  `freshness` gives its age; `trust_class` says how much to trust it. Put these in the
+  assistant's prompt so its answer can cite them.
+- **Refusals are explicit.** Every error body is
+  `{"code": ..., "message": ..., "request_id": ..., "retryable": ...}`. `400 INVALID_REQUEST`
+  means the body did not match the contract, `401 UNAUTHENTICATED` means the identity or
+  signature failed, `403 POLICY_DENIED` means the assistant asked for something its job does not
+  allow, and `409 CONTEXT_STALE` means you set `stale_behavior: "fail"` and a match was older
+  than your `max_age_seconds`.
+
+The [API contract](../packages/contracts/openapi.yaml) lists every route and field, and
+[API shape](#api-shape) below explains them. The service can also store
+and search assistant memory (`/v1/memories`). A test runs this exact file against the service,
+so the code and output above cannot drift.
 
 ## API shape
 
@@ -183,6 +312,12 @@ a small built-in gateway route (`POST /demo/api/ask`) that signs each request wi
 key and forwards it to `POST /v1/context:retrieve`, then shows both the request and the response.
 
 ## The local showcase
+
+This runs PostgreSQL, Debezium, Redpanda, OpenSearch, OPA, the API, and the indexer in Docker.
+You need Docker with Compose v2, at least 4 GiB of memory for Docker, and `make`. `make up`
+checks Docker's memory first and stops with a clear message if it is too small; set
+`ACS_SKIP_MEMORY_CHECK=1` to try anyway. Every image is published for amd64 and arm64, so Apple
+silicon runs it without emulation.
 
 ```bash
 cp .env.example .env

@@ -275,7 +275,9 @@ def test_docs_no_longer_warn_that_a_dotenv_breaks_the_suite() -> None:
 
 def test_docs_state_the_docker_memory_the_local_stack_needs() -> None:
     requirements = {
-        "README.md": "You need Docker with Compose v2, at least 4 GiB of memory for Docker",
+        "docs/ARCHITECTURE.md": (
+            "You need Docker with Compose v2, at least 4 GiB of memory for Docker"
+        ),
         "docs/GETTING_STARTED.md": (
             "| Docker with Compose v2 | recent, with at least 4 GiB of memory |"
         ),
