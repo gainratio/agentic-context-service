@@ -21,15 +21,21 @@ class RecordedMessage:
 class FakeKafkaConsumer:
     """Hand out messages as aiokafka does: an error in `value_deserializer` stops the reader."""
 
-    def __init__(
-        self,
-        messages: Iterable[RecordedMessage],
-        value_deserializer: Callable[[bytes | None], Any] | None = None,
-    ) -> None:
+    def __init__(self, messages: Iterable[RecordedMessage]) -> None:
         self._messages = iter(messages)
-        self._deserialize = value_deserializer
+        self._deserialize: Callable[[bytes | None], Any] | None = None
         self.commits = 0
         self.stopped = False
+
+    def connect(
+        self,
+        *_topics: str,
+        value_deserializer: Callable[[bytes | None], Any] | None = None,
+        **_settings: object,
+    ) -> Self:
+        """Take the place of the `aiokafka.AIOKafkaConsumer` class."""
+        self._deserialize = value_deserializer
+        return self
 
     def __aiter__(self) -> Self:
         return self

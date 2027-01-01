@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from collections.abc import AsyncIterator
+import sys
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ from agentic_context_service.api.showcase import (
 from agentic_context_service.application.showcase_cdc import ShowcaseCdcBundle
 from agentic_context_service.application.showcase_events import ShowcaseSourceVersion
 from agentic_context_service.application.showcase_source import FulfillmentPromiseShowcaseWriter
+from agentic_context_service.testing.kafka import FakeKafkaConsumer, RecordedMessage
 
 
 class RecordingService:
@@ -49,33 +51,6 @@ class RecordingShowcaseStore:
         assert run_id == "demo-retail-001"
         assert correlation_id == "showcase:demo-retail-001"
         return 3
-
-
-class Message:
-    def __init__(self, value: object) -> None:
-        self.value = value
-
-
-class FakeKafkaConsumer:
-    def __init__(self, values: list[object]) -> None:
-        self._values = iter(values)
-        self.commits = 0
-        self.stopped = False
-
-    def __aiter__(self) -> AsyncIterator[Message]:
-        return self
-
-    async def __anext__(self) -> Message:
-        try:
-            return Message(next(self._values))
-        except StopIteration as error:
-            raise StopAsyncIteration from error
-
-    async def commit(self) -> None:
-        self.commits += 1
-
-    async def stop(self) -> None:
-        self.stopped = True
 
 
 class _PendingApproval:
@@ -200,20 +175,24 @@ async def test_showcase_exposes_only_redacted_observation_and_local_controls() -
 
 
 @pytest.mark.asyncio
-async def test_showcase_consumer_projects_safe_bundles_and_skips_invalid_payloads() -> None:
+async def test_showcase_consumer_projects_safe_bundles_and_skips_invalid_payloads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    topic = "context.showcase.events"
+    bundle = json.dumps(_showcase_bundle().payload()).encode()
+    values = (None, b"not json", b'{"unexpected": "payload"}', bundle)
+    fake = FakeKafkaConsumer(RecordedMessage(topic, 0, None, value) for value in values)
+    monkeypatch.setitem(sys.modules, "aiokafka", SimpleNamespace(AIOKafkaConsumer=fake.connect))
     registry = ShowcaseRegistry()
-    fake = FakeKafkaConsumer([_showcase_bundle().payload(), {"unexpected": "payload"}])
     consumer = KafkaShowcaseConsumer(
-        bootstrap_servers="kafka:9092",
-        topic="context.showcase.events",
-        group_id="showcase-test",
-        registry=registry,
+        bootstrap_servers="kafka:9092", topic=topic, group_id="showcase-test", registry=registry
     )
-    consumer._consumer = fake
 
-    await consumer._consume()
+    await consumer.start()
+    assert consumer._task is not None
+    await consumer._task
 
-    assert fake.commits == 2
+    assert fake.commits == len(values)
     assert registry.get_or_create("demo-retail-001").snapshot().sequence == 3
 
 

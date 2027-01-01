@@ -6,7 +6,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from importlib import import_module
 from typing import Any, Protocol
@@ -40,6 +40,7 @@ from agentic_context_service.domain.ids import (
 _MAX_DLQ_REASON = 2_000
 _MAX_DISCOUNT_PERCENT = 100
 _PIPELINE_VERSION = "retail-pricing.v1"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class IndexerStore(Protocol):
@@ -97,6 +98,7 @@ class CdcNormalizer:
             source=self._source_name(source),
             resource=str(source["table"]),
             record_id=str(row["sku"]),
+            # A deleted row has no version of its own, so its WAL position stands in.
             source_version=int(row.get("source_version", ordering_version)),
             ordering_version=ordering_version,
             occurred_at=_occurred_at(event),
@@ -119,7 +121,7 @@ class CdcNormalizer:
         row = event.get(row_key)
         if not isinstance(row, dict):
             raise ValueError(f"Debezium {row_key} row is required")
-        if not row.get("sku"):
+        if row.get("sku") in (None, ""):
             raise ValueError("Debezium row sku is required")
         if operation == "d":
             return {"sku": row["sku"]}
@@ -165,8 +167,8 @@ class CdcNormalizer:
         """Use Debezium's WAL position so deletes order after their prior row image."""
         lsn = source.get("lsn")
         if isinstance(lsn, int) and lsn > 0:
-            # A snapshot row ("r") is what the table held just before this position. The first
-            # change after it can carry the very same position, and has to win.
+            # A snapshot row ("r") can share its position with the first change made after it,
+            # and that change has to win.
             return lsn - 1 if operation == "r" else lsn
         # Test doubles and non-Postgres connectors can explicitly fall back to row order.
         return int(row["source_version"])
@@ -193,22 +195,17 @@ class IndexerProcessor:
 
     async def process(self, event: Mapping[str, Any]) -> ShowcaseCdcBundle | None:
         """Store one change, or raise UnusableMessageError if the event can never be stored."""
-        source, document, showcase = self._read(event)
+        try:
+            # No I/O in here, so whatever fails is the fault of the event itself.
+            source = self._normalizer.parse(event)
+            document = self._document(source)
+            showcase = _showcase_bundle(source, document["document_id"])
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise UnusableMessageError(f"unusable Debezium event: {error!r}") from error
         if source.operation == "DELETE":
             await self._process_delete(source, document)
             return None
         return await self._process_upsert(source, document, showcase)
-
-    def _read(
-        self, event: Mapping[str, Any]
-    ) -> tuple[NormalizedSource, dict[str, Any], ShowcaseCdcBundle | None]:
-        """Decide everything before any I/O, so that a failure in here is the event's own."""
-        try:
-            source = self._normalizer.parse(event)
-            document = self._document(source)
-            return source, document, _showcase_bundle(source, document["document_id"])
-        except (KeyError, TypeError, ValueError, OverflowError) as error:
-            raise UnusableMessageError(f"unusable Debezium event: {error!r}") from error
 
     async def _process_delete(self, source: NormalizedSource, document: dict[str, Any]) -> None:
         self._vectors.pop(document["document_id"], None)
@@ -237,21 +234,30 @@ class IndexerProcessor:
         )
         if showcase is None:
             return None
-        searchable_at = max(datetime.now(UTC), showcase.cdc_occurred_at)
-        return replace(showcase, projection_applied_at=searchable_at)
+        # The source's clock may run ahead of ours.
+        applied_at = max(datetime.now(UTC), showcase.cdc_occurred_at)
+        return replace(showcase, projection_applied_at=applied_at)
 
     async def _vector(self, document: dict[str, Any]) -> tuple[float, ...]:
+        """Embed the text, or reuse the last vector if the text has not changed."""
         document_id, content_hash = document["document_id"], document["lineage"]["content_hash"]
-        cached_hash, vector = self._vectors.get(document_id, ("", ()))
-        if cached_hash != content_hash:
-            vector = await self._embedder.embed(document["content"])
-            self._vectors[document_id] = (content_hash, vector)
+        cached = self._vectors.get(document_id)
+        if cached is not None and cached[0] == content_hash:
+            return cached[1]
+        vector = await self._embedder.embed(document["content"])
+        self._vectors[document_id] = (content_hash, vector)
         return vector
 
     def _document(self, source: NormalizedSource) -> dict[str, Any]:
         """Return what to store, still without the vector of a live document."""
+        if source.operation == "DELETE":
+            return self._identity(source) | _delete_marker(source)
+        return self._identity(source) | self._live_fields(source)
+
+    def _identity(self, source: NormalizedSource) -> dict[str, Any]:
+        """Return the fields a live document and its delete marker have in common."""
         document_id = deterministic_document_id(source.source, source.resource, source.record_id)
-        identity = {
+        return {
             "document_id": document_id,
             "chunk_id": deterministic_chunk_id(document_id, 0, "stable-ordinal-v1"),
             "tenant_id": self._normalizer.tenant_id,
@@ -265,9 +271,6 @@ class IndexerProcessor:
                 "version": str(source.source_version),
             },
         }
-        if source.operation == "DELETE":
-            return identity | _delete_marker(source)
-        return identity | self._live_fields(source)
 
     def _live_fields(self, source: NormalizedSource) -> dict[str, Any]:
         row = source.record
@@ -347,7 +350,7 @@ def _occurred_at(event: Mapping[str, Any]) -> str:
     timestamp = event.get("ts_ms")
     if not isinstance(timestamp, int):
         raise ValueError("Debezium ts_ms is required")
-    return datetime.fromtimestamp(timestamp / 1_000, tz=UTC).isoformat()
+    return (_EPOCH + timedelta(milliseconds=timestamp)).isoformat()
 
 
 def _event_id(source: NormalizedSource) -> str:
@@ -404,8 +407,8 @@ def _fulfillment_flag(row: Mapping[str, Any], name: str) -> bool:
 
 
 def _required_showcase_string(value: object, name: str) -> str:
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"{name} must be a non-empty string")
+    if not isinstance(value, str) or not value or not value.isprintable():
+        raise ValueError(f"{name} must be a non-empty, printable string")
     return value
 
 

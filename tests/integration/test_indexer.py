@@ -16,11 +16,16 @@ from opensearchpy.exceptions import TransportError
 
 from agentic_context_service import indexer
 from agentic_context_service.adapters.embedding import DeterministicEmbedder
-from agentic_context_service.adapters.opensearch import RejectedDocumentError
+from agentic_context_service.adapters.opensearch import (
+    OpenSearchContextStore,
+    RejectedDocumentError,
+)
 from agentic_context_service.indexer import (
     CdcNormalizer,
     IndexerProcessor,
+    IndexerStore,
     KafkaDlqPublisher,
+    KafkaShowcasePublisher,
     process_record,
 )
 from agentic_context_service.testing.kafka import FakeKafkaConsumer, RecordedMessage
@@ -33,7 +38,8 @@ RECORDED_TOPICS = (
     "fulfillment_rules-full",
 )
 # Stand-ins for whatever a broken or hostile producer could put in any one field.
-ODD_VALUES = (None, "", " ", "text", "\ud800", True, -1, 0, 10**30, float("inf"), [], [None], {})
+ODD_NUMBERS = (-1, 0, 10**20, 10**30, float("inf"))
+ODD_VALUES: tuple[object, ...] = (None, "", " ", "x", "\ud800", True, *ODD_NUMBERS, [], [None], {})
 
 
 def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
@@ -67,7 +73,7 @@ def _message(event: object) -> RecordedMessage:
     return RecordedMessage(topic, 42, b'{"sku":"BOOT-1"}', json.dumps(event).encode())
 
 
-def _processor(store: AsyncMock, embedder: AsyncMock | None = None) -> IndexerProcessor:
+def _processor(store: IndexerStore, embedder: AsyncMock | None = None) -> IndexerProcessor:
     return IndexerProcessor(
         store=store, normalizer=CdcNormalizer(tenant_id="demo-retail"), embedder=embedder
     )
@@ -410,15 +416,15 @@ async def test_no_damaged_message_can_stop_the_worker(name: str, recorded_topic:
     insert, delete = (json.loads(messages[index].value or b"") for index in (0, 2))
     insert["after"] |= {"showcase_run_id": "run-1", "showcase_correlation_id": "showcase:run-1"}
     values = [value for event in (insert, delete) for value in _damaged(event)]
-    consumer = AsyncMock()
+    consumer, producer = AsyncMock(), AsyncMock()
 
     for value in values:
         await process_record(
             replace(messages[0], value=value),
-            processor=_processor(AsyncMock()),
+            processor=_processor(OpenSearchContextStore(AsyncMock())),
             consumer=consumer,
-            dlq=KafkaDlqPublisher(AsyncMock(), "context.dlq"),
-            showcase_publisher=AsyncMock(),
+            dlq=KafkaDlqPublisher(producer, "context.dlq"),
+            showcase_publisher=KafkaShowcasePublisher(producer, "context.showcase.events"),
         )
 
     assert consumer.commit.await_count == len(values)
@@ -508,14 +514,10 @@ async def test_the_worker_reads_past_a_delete_and_past_bytes_that_are_not_json(
 ) -> None:
     recorded = recorded_topic("pricing_rules-default")
     messages = [*recorded[:4], replace(recorded[0], value=b"not json"), *recorded[4:]]
-    opened: list[FakeKafkaConsumer] = []
-    producer, client = AsyncMock(), AsyncMock()
-
-    def connect(*_topics: str, **settings: Any) -> FakeKafkaConsumer:
-        opened.append(FakeKafkaConsumer(messages, settings.get("value_deserializer")))
-        return opened[0]
-
-    kafka = SimpleNamespace(AIOKafkaConsumer=connect, AIOKafkaProducer=lambda **_: producer)
+    consumer, producer, client = FakeKafkaConsumer(messages), AsyncMock(), AsyncMock()
+    kafka = SimpleNamespace(
+        AIOKafkaConsumer=consumer.connect, AIOKafkaProducer=lambda **_: producer
+    )
     monkeypatch.setitem(sys.modules, "aiokafka", kafka)
     monkeypatch.setattr(indexer, "AsyncOpenSearch", lambda **_: client)
     monkeypatch.setattr(indexer, "SentenceTransformerEmbedder", lambda _: DeterministicEmbedder())
@@ -523,7 +525,7 @@ async def test_the_worker_reads_past_a_delete_and_past_bytes_that_are_not_json(
 
     await indexer.run()
 
-    assert opened[0].commits == len(messages)
+    assert consumer.commits == len(messages)
     assert client.index.await_args.kwargs["body"]["content"] == "Boots ship in one week."
     producer.send_and_wait.assert_awaited_once()
     assert producer.send_and_wait.await_args.kwargs["value"] == b"not json"
