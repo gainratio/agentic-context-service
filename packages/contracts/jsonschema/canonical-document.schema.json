@@ -5,10 +5,28 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "document_id", "chunk_id", "tenant_id", "domain", "entity_type", "title",
-    "content", "content_vector", "keywords", "relationships", "source", "validity",
-    "governance", "lineage", "trust_class"
+    "document_id", "chunk_id", "tenant_id", "domain", "entity_type", "source", "validity", "lineage"
   ],
+  "if": {"properties": {"validity": {"properties": {"is_deleted": {"const": true}}}}},
+  "then": {
+    "description": "A delete marker: it names the record, says when it was deleted, and holds nothing it said.",
+    "properties": {
+      "title": false, "content": false, "content_vector": false, "keywords": false,
+      "relationships": false, "source_facts": false, "governance": false, "trust_class": false,
+      "validity": {"properties": {"source_updated_at": false, "valid_from": false}},
+      "lineage": {"properties": {"embedding_model": false, "content_hash": false}}
+    }
+  },
+  "else": {
+    "description": "A live document.",
+    "required": [
+      "title", "content", "content_vector", "keywords", "relationships", "governance", "trust_class"
+    ],
+    "properties": {
+      "validity": {"required": ["source_updated_at", "valid_from"]},
+      "lineage": {"required": ["embedding_model", "content_hash"]}
+    }
+  },
   "properties": {
     "document_id": {"type": "string", "minLength": 1},
     "chunk_id": {"type": "string", "minLength": 1},
@@ -69,7 +87,7 @@
     },
     "validity": {
       "type": "object", "additionalProperties": false,
-      "required": ["source_updated_at", "indexed_at", "valid_from", "valid_to", "is_deleted"],
+      "required": ["indexed_at", "valid_to", "is_deleted"],
       "properties": {
         "source_updated_at": {"type": "string", "format": "date-time"},
         "indexed_at": {"type": "string", "format": "date-time"},
@@ -91,7 +109,7 @@
     },
     "lineage": {
       "type": "object", "additionalProperties": false,
-      "required": ["event_id", "pipeline_version", "embedding_model", "content_hash"],
+      "required": ["event_id", "pipeline_version"],
       "properties": {
         "event_id": {"type": "string", "minLength": 1},
         "pipeline_version": {"type": "string", "minLength": 1},
