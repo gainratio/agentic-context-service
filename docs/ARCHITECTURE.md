@@ -136,7 +136,8 @@ Customers can return boots within 45 days.
 
 When you change a row, the new version is in search within seconds. That includes
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
-it.
+it. Don't leave the list empty, though. An empty list is refused, and the old version stays in
+search. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
 
 ## Use it in your own code
 

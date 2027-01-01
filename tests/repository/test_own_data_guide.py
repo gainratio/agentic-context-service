@@ -56,6 +56,12 @@ def test_the_indexer_refuses_a_row_without_a_listed_column(column: str) -> None:
         CdcNormalizer(tenant_id="demo-retail").parse(_event(row))
 
 
+def test_the_indexer_refuses_an_empty_list_of_jobs_as_the_guide_warns() -> None:
+    assert "An empty list is refused" in GUIDE
+    with pytest.raises(ValueError, match="allowed_purposes"):
+        CdcNormalizer(tenant_id="demo-retail").parse(_event({**ROW, "allowed_purposes": []}))
+
+
 def test_the_sql_creates_exactly_the_listed_columns() -> None:
     table = re.search(r"CREATE TABLE faq \((.*?)\n\);", GUIDE, flags=re.DOTALL)
     assert table is not None
