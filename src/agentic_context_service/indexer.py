@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from importlib import import_module
@@ -14,15 +14,20 @@ from typing import Any, Protocol
 from opensearchpy import AsyncOpenSearch
 
 from agentic_context_service.adapters.embedding import (
-    VECTOR_DIMENSIONS,
     AsyncEmbedder,
     DeterministicEmbedder,
     SentenceTransformerEmbedder,
+)
+from agentic_context_service.adapters.kafka import (
+    KafkaMessage,
+    UnusableMessageError,
+    decode_json_object,
 )
 from agentic_context_service.adapters.opensearch import (
     CanonicalTombstone,
     OpenSearchContextStore,
     Refresh,
+    RejectedDocumentError,
 )
 from agentic_context_service.application.showcase_cdc import ShowcaseCdcBundle
 from agentic_context_service.application.showcase_events import ShowcaseSourceVersion
@@ -34,6 +39,7 @@ from agentic_context_service.domain.ids import (
 
 _MAX_DLQ_REASON = 2_000
 _MAX_DISCOUNT_PERCENT = 100
+_PIPELINE_VERSION = "retail-pricing.v1"
 
 
 class IndexerStore(Protocol):
@@ -53,7 +59,7 @@ class ConsumerCheckpoint(Protocol):
 
 
 class DlqPublisher(Protocol):
-    async def publish(self, event: object, reason: str) -> None: ...
+    async def publish(self, message: KafkaMessage, reason: str) -> None: ...
 
 
 class ShowcasePublisher(Protocol):
@@ -72,16 +78,6 @@ class NormalizedSource:
     occurred_at: str
 
 
-@dataclass(frozen=True, slots=True)
-class IndexedProjection:
-    """The narrow proof that a display-safe source change is searchable in OpenSearch."""
-
-    source: NormalizedSource
-    document_id: str
-    run_id: str
-    correlation_id: str
-
-
 class CdcNormalizer:
     """Validate and normalize the pinned retail Debezium envelope."""
 
@@ -94,31 +90,40 @@ class CdcNormalizer:
         operation = self._operation(event)
         row = self._row(event, operation)
         source = self._source(event)
-        self._validate_row(row)
+        ordering_version = self._ordering_version(source, row, operation)
         return NormalizedSource(
             operation="DELETE" if operation == "d" else "UPSERT",
-            record=dict(row),
+            record=row,
             source=self._source_name(source),
             resource=str(source["table"]),
             record_id=str(row["sku"]),
-            source_version=int(row["source_version"]),
-            ordering_version=self._ordering_version(source, row),
+            source_version=int(row.get("source_version", ordering_version)),
+            ordering_version=ordering_version,
             occurred_at=_occurred_at(event),
         )
 
     @staticmethod
     def _operation(event: Mapping[str, Any]) -> str:
-        operation = str(event["op"])
+        operation = str(event.get("op"))
         if operation not in {"c", "r", "u", "d"}:
             raise ValueError("unsupported Debezium operation")
         return operation
 
-    @staticmethod
-    def _row(event: Mapping[str, Any], operation: str) -> dict[str, Any]:
+    def _row(self, event: Mapping[str, Any], operation: str) -> dict[str, Any]:
+        """Return the row as it is now, or only the key of a deleted one.
+
+        Unless the table has REPLICA IDENTITY FULL, every other column of a deleted row is a blank
+        that Debezium filled in.
+        """
         row_key = "before" if operation == "d" else "after"
         row = event.get(row_key)
         if not isinstance(row, dict):
             raise ValueError(f"Debezium {row_key} row is required")
+        if not row.get("sku"):
+            raise ValueError("Debezium row sku is required")
+        if operation == "d":
+            return {"sku": row["sku"]}
+        self._validate_row(row)
         return row
 
     @staticmethod
@@ -156,11 +161,13 @@ class CdcNormalizer:
             raise ValueError("allowed_purposes must be a non-empty array")
 
     @staticmethod
-    def _ordering_version(source: Mapping[str, Any], row: Mapping[str, Any]) -> int:
+    def _ordering_version(source: Mapping[str, Any], row: Mapping[str, Any], operation: str) -> int:
         """Use Debezium's WAL position so deletes order after their prior row image."""
         lsn = source.get("lsn")
         if isinstance(lsn, int) and lsn > 0:
-            return lsn
+            # A snapshot row ("r") is what the table held just before this position. The first
+            # change after it can carry the very same position, and has to win.
+            return lsn - 1 if operation == "r" else lsn
         # Test doubles and non-Postgres connectors can explicitly fall back to row order.
         return int(row["source_version"])
 
@@ -182,45 +189,34 @@ class IndexerProcessor:
         self._store = store
         self._normalizer = normalizer
         self._embedder = embedder or DeterministicEmbedder()
-        self._vectors: dict[tuple[str, str], tuple[float, ...]] = {}
+        self._vectors: dict[str, tuple[str, tuple[float, ...]]] = {}
 
-    async def process(self, event: Mapping[str, Any]) -> IndexedProjection | None:
-        source = self._normalizer.parse(event)
-        document_id = deterministic_document_id(source.source, source.resource, source.record_id)
-        content_hash = sha256(str(source.record["content"]).encode()).hexdigest()
-        chunk_id = deterministic_chunk_id(document_id, 0, "stable-ordinal-v1")
+    async def process(self, event: Mapping[str, Any]) -> ShowcaseCdcBundle | None:
+        """Store one change, or raise UnusableMessageError if the event can never be stored."""
+        source, document, showcase = self._read(event)
         if source.operation == "DELETE":
-            await self._process_delete(source, document_id, chunk_id, content_hash)
+            await self._process_delete(source, document)
             return None
-        return await self._process_upsert(source, document_id, chunk_id, content_hash)
+        return await self._process_upsert(source, document, showcase)
 
-    async def _process_delete(
-        self,
-        source: NormalizedSource,
-        document_id: str,
-        chunk_id: str,
-        content_hash: str,
-    ) -> None:
-        document = self._document(
-            source,
-            document_id,
-            chunk_id,
-            content_hash,
-            tuple(0.0 for _ in range(VECTOR_DIMENSIONS)),
-        )
-        document["title"] = "Deleted context"
-        document["content"] = "Deleted"
-        document["keywords"] = []
-        validity = document["validity"]
-        if not isinstance(validity, dict):
-            raise TypeError("canonical validity must be an object")
-        validity["is_deleted"] = True
-        validity["valid_to"] = source.occurred_at
+    def _read(
+        self, event: Mapping[str, Any]
+    ) -> tuple[NormalizedSource, dict[str, Any], ShowcaseCdcBundle | None]:
+        """Decide everything before any I/O, so that a failure in here is the event's own."""
+        try:
+            source = self._normalizer.parse(event)
+            document = self._document(source)
+            return source, document, _showcase_bundle(source, document["document_id"])
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise UnusableMessageError(f"unusable Debezium event: {error!r}") from error
+
+    async def _process_delete(self, source: NormalizedSource, document: dict[str, Any]) -> None:
+        self._vectors.pop(document["document_id"], None)
         await self._store.tombstone_canonical(
             CanonicalTombstone(
-                tenant_id=self._normalizer.tenant_id,
-                document_id=document_id,
-                chunk_id=chunk_id,
+                tenant_id=document["tenant_id"],
+                document_id=document["document_id"],
+                chunk_id=document["chunk_id"],
                 source=source.source,
                 source_version=source.ordering_version,
                 document=document,
@@ -230,13 +226,10 @@ class IndexerProcessor:
     async def _process_upsert(
         self,
         source: NormalizedSource,
-        document_id: str,
-        chunk_id: str,
-        content_hash: str,
-    ) -> IndexedProjection | None:
-        vector = await self._vector(document_id, content_hash, str(source.record["content"]))
-        document = self._document(source, document_id, chunk_id, content_hash, vector)
-        showcase = _showcase_metadata(source.record)
+        document: dict[str, Any],
+        showcase: ShowcaseCdcBundle | None,
+    ) -> ShowcaseCdcBundle | None:
+        document["content_vector"] = list(await self._vector(document))
         await self._store.index_canonical(
             document,
             source.ordering_version,
@@ -244,43 +237,26 @@ class IndexerProcessor:
         )
         if showcase is None:
             return None
-        run_id, correlation_id = showcase
-        return IndexedProjection(
-            source=source,
-            document_id=document_id,
-            run_id=run_id,
-            correlation_id=correlation_id,
-        )
+        searchable_at = max(datetime.now(UTC), showcase.cdc_occurred_at)
+        return replace(showcase, projection_applied_at=searchable_at)
 
-    async def _vector(self, document_id: str, content_hash: str, content: str) -> tuple[float, ...]:
-        key = (document_id, content_hash)
-        cached = self._vectors.get(key)
-        if cached is not None:
-            return cached
-        vector = await self._embedder.embed(content)
-        self._vectors[key] = vector
+    async def _vector(self, document: dict[str, Any]) -> tuple[float, ...]:
+        document_id, content_hash = document["document_id"], document["lineage"]["content_hash"]
+        cached_hash, vector = self._vectors.get(document_id, ("", ()))
+        if cached_hash != content_hash:
+            vector = await self._embedder.embed(document["content"])
+            self._vectors[document_id] = (content_hash, vector)
         return vector
 
-    def _document(
-        self,
-        source: NormalizedSource,
-        document_id: str,
-        chunk_id: str,
-        content_hash: str,
-        vector: tuple[float, ...],
-    ) -> dict[str, Any]:
-        row = source.record
-        document = {
+    def _document(self, source: NormalizedSource) -> dict[str, Any]:
+        """Return what to store, still without the vector of a live document."""
+        document_id = deterministic_document_id(source.source, source.resource, source.record_id)
+        identity = {
             "document_id": document_id,
-            "chunk_id": chunk_id,
+            "chunk_id": deterministic_chunk_id(document_id, 0, "stable-ordinal-v1"),
             "tenant_id": self._normalizer.tenant_id,
             "domain": _domain_for(source.resource),
             "entity_type": _entity_type_for(source.resource),
-            "title": str(row["title"]),
-            "content": str(row["content"]),
-            "content_vector": list(vector),
-            "keywords": [str(row["sku"]), str(row["brand"]), str(row["market"])],
-            "relationships": [],
             "source": {
                 "system": source.source,
                 "resource": source.resource,
@@ -288,6 +264,19 @@ class IndexerProcessor:
                 "uri": f"postgres://{source.source}/{source.resource}/{source.record_id}",
                 "version": str(source.source_version),
             },
+        }
+        if source.operation == "DELETE":
+            return identity | _delete_marker(source)
+        return identity | self._live_fields(source)
+
+    def _live_fields(self, source: NormalizedSource) -> dict[str, Any]:
+        row = source.record
+        content_hash = sha256(str(row["content"]).encode()).hexdigest()
+        document = {
+            "title": str(row["title"]),
+            "content": str(row["content"]),
+            "keywords": [str(row["sku"]), str(row["brand"]), str(row["market"])],
+            "relationships": [],
             "validity": {
                 "source_updated_at": str(row["updated_at"]),
                 "indexed_at": source.occurred_at,
@@ -304,7 +293,7 @@ class IndexerProcessor:
             },
             "lineage": {
                 "event_id": _event_id(source),
-                "pipeline_version": "retail-pricing.v1",
+                "pipeline_version": _PIPELINE_VERSION,
                 "embedding_model": _embedding_model_name(self._embedder),
                 "content_hash": f"sha256:{content_hash}",
             },
@@ -318,23 +307,40 @@ class IndexerProcessor:
 
 
 async def process_record(
-    event: Mapping[str, Any],
+    message: KafkaMessage,
     *,
     processor: IndexerProcessor,
     consumer: ConsumerCheckpoint,
     dlq: DlqPublisher,
     showcase_publisher: ShowcasePublisher | None = None,
 ) -> None:
-    """Checkpoint only after an index acknowledgement or durable DLQ acknowledgement."""
+    """Checkpoint only after an index acknowledgement or durable DLQ acknowledgement.
+
+    Any other failure, such as an unreachable index, is raised without a checkpoint, so the same
+    message is read again.
+    """
     try:
-        projection = await processor.process(event)
-    except (KeyError, TypeError, ValueError) as error:
-        await dlq.publish(event, str(error)[:_MAX_DLQ_REASON])
+        event = decode_json_object(message.value)
+        showcase = await processor.process(event) if event is not None else None
+    except (UnusableMessageError, RejectedDocumentError) as error:
+        await dlq.publish(message, str(error)[:_MAX_DLQ_REASON])
         await consumer.commit()
         return
-    if projection is not None and showcase_publisher is not None:
-        await showcase_publisher.publish(_showcase_bundle(projection))
+    if showcase is not None and showcase_publisher is not None:
+        await showcase_publisher.publish(showcase)
     await consumer.commit()
+
+
+def _delete_marker(source: NormalizedSource) -> dict[str, Any]:
+    """Say when a record was deleted. Nothing it said is kept."""
+    return {
+        "validity": {
+            "indexed_at": source.occurred_at,
+            "valid_to": source.occurred_at,
+            "is_deleted": True,
+        },
+        "lineage": {"event_id": _event_id(source), "pipeline_version": _PIPELINE_VERSION},
+    }
 
 
 def _occurred_at(event: Mapping[str, Any]) -> str:
@@ -397,48 +403,52 @@ def _fulfillment_flag(row: Mapping[str, Any], name: str) -> bool:
     return value
 
 
-def _showcase_metadata(row: Mapping[str, Any]) -> tuple[str, str] | None:
-    run_id = row.get("showcase_run_id")
-    correlation_id = row.get("showcase_correlation_id")
-    if run_id is None and correlation_id is None:
-        return None
-    return (
-        _required_showcase_string(run_id, "showcase_run_id"),
-        _required_showcase_string(correlation_id, "showcase_correlation_id"),
-    )
-
-
 def _required_showcase_string(value: object, name: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{name} must be a non-empty string")
     return value
 
 
-def _showcase_bundle(projection: IndexedProjection) -> ShowcaseCdcBundle:
-    source = projection.source
+def _showcase_bundle(source: NormalizedSource, document_id: str) -> ShowcaseCdcBundle | None:
+    """Describe a change made by a showcase run, or return None for an ordinary one."""
+    run_id = source.record.get("showcase_run_id")
+    correlation_id = source.record.get("showcase_correlation_id")
+    if run_id is None and correlation_id is None:
+        return None
+    occurred_at = datetime.fromisoformat(source.occurred_at)
     return ShowcaseCdcBundle(
-        run_id=projection.run_id,
-        correlation_id=projection.correlation_id,
+        run_id=_required_showcase_string(run_id, "showcase_run_id"),
+        correlation_id=_required_showcase_string(correlation_id, "showcase_correlation_id"),
         source=ShowcaseSourceVersion(
             system=source.source,
             record_id=source.record_id,
             version=source.source_version,
         ),
         event_id=_event_id(source),
-        document_id=projection.document_id,
-        cdc_occurred_at=datetime.fromisoformat(source.occurred_at),
-        projection_applied_at=datetime.now(UTC),
+        document_id=document_id,
+        cdc_occurred_at=occurred_at,
+        projection_applied_at=occurred_at,
     )
 
 
 class KafkaDlqPublisher:
+    """Set a message aside unchanged, with the reason and its origin in Kafka headers."""
+
     def __init__(self, producer: Any, topic: str) -> None:
         self._producer = producer
         self._topic = topic
 
-    async def publish(self, event: object, reason: str) -> None:
-        payload = json.dumps({"event": event, "reason": reason}).encode()
-        await self._producer.send_and_wait(self._topic, payload)
+    async def publish(self, message: KafkaMessage, reason: str) -> None:
+        origin = f"{message.topic}/{message.partition}/{message.offset}"
+        await self._producer.send_and_wait(
+            self._topic,
+            value=message.value,
+            key=message.key,
+            headers=[
+                ("reason", reason.encode(errors="backslashreplace")),
+                ("origin", origin.encode()),
+            ],
+        )
 
 
 class KafkaShowcasePublisher:
@@ -468,7 +478,6 @@ async def run() -> None:
         group_id=settings.kafka_group_id,
         enable_auto_commit=False,
         auto_offset_reset="earliest",
-        value_deserializer=json.loads,
     )
     producer = kafka.AIOKafkaProducer(bootstrap_servers=settings.kafka_bootstrap_servers)
     await store.ensure_schema()
@@ -484,7 +493,7 @@ async def run() -> None:
         showcase = KafkaShowcasePublisher(producer, settings.showcase_events_topic)
         async for message in consumer:
             await process_record(
-                message.value,
+                message,
                 processor=processor,
                 consumer=consumer,
                 dlq=dlq,

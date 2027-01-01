@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from opensearchpy import AsyncOpenSearch
+from opensearchpy.exceptions import RequestError
 
 from agentic_context_service.adapters.embedding import (
     VECTOR_DIMENSIONS,
@@ -20,6 +21,12 @@ _MAX_RESULTS = 100
 _MAX_CANDIDATES = 500
 _NOT_FOUND = 404
 _CONFLICT = 409
+# The one 400 that is about the index, not the document. It ends when the index is opened again.
+_INDEX_CLOSED = "index_closed_exception"
+
+
+class RejectedDocumentError(ValueError):
+    """This document can never be stored, however often it is sent."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,11 +204,10 @@ class OpenSearchContextStore:
         source_version: int,
         refresh: Refresh,
     ) -> None:
-        index = self._institutional.write_alias
         document_id = self._id(tenant_id, chunk_id)
         try:
             await self._client.index(
-                index=index,
+                index=self._institutional.write_alias,
                 id=document_id,
                 body=document,
                 require_alias=True,
@@ -209,13 +215,23 @@ class OpenSearchContextStore:
                 version_type="external",
                 refresh=refresh,
             )
+        except RequestError as error:
+            if error.error == _INDEX_CLOSED:
+                raise
+            raise RejectedDocumentError(str(error)) from error
         except Exception as error:
             if not _is_version_conflict(error):
                 raise
-            current = await self._client.get(index=self._institutional.read_alias, id=document_id)
-            if current.get("_version") == source_version and current.get("_source") == document:
-                return
-            raise ValueError("equal external version has divergent canonical content") from error
+            await self._settle_conflict(document_id, source_version, document)
+
+    async def _settle_conflict(
+        self, document_id: str, source_version: int, document: dict[str, Any]
+    ) -> None:
+        """Ignore a late or repeated change, but refuse one that contradicts what is stored."""
+        current = await self._client.get(index=self._institutional.read_alias, id=document_id)
+        arrived_late = current["_version"] > source_version
+        if not arrived_late and not _same_content(current["_source"], document):
+            raise RejectedDocumentError("equal external version has divergent canonical content")
 
     async def tombstone(
         self,
@@ -559,9 +575,9 @@ class OpenSearchContextStore:
     @staticmethod
     def _validate_identity(tenant_id: str, document_id: str, source_version: int) -> None:
         if not tenant_id or not document_id:
-            raise ValueError("tenant_id and document_id are required")
+            raise RejectedDocumentError("tenant_id and document_id are required")
         if source_version < 1:
-            raise ValueError("source_version must be positive")
+            raise RejectedDocumentError("source_version must be positive")
 
     @staticmethod
     def _id(tenant_id: str, document_id: str) -> str:
@@ -593,11 +609,18 @@ class OpenSearchContextStore:
                 "tenant_id": {"type": "keyword"},
                 "domain": {"type": "keyword"},
                 "entity_type": {"type": "keyword"},
-                "title": {"type": "text"},
+                "title": {"type": "text", "fields": {"raw": {"type": "keyword"}}},
                 "content": {"type": "text"},
-                "content_vector": {"type": "knn_vector", "dimension": 384},
+                "content_vector": {
+                    "type": "knn_vector",
+                    "dimension": VECTOR_DIMENSIONS,
+                    "method": {"name": "hnsw", "space_type": "cosinesimil", "engine": "lucene"},
+                },
                 "keywords": {"type": "keyword"},
-                "relationships": {"type": "nested"},
+                "relationships": {
+                    "type": "nested",
+                    "properties": _typed("keyword", "type target_id"),
+                },
                 "source_facts": {
                     "type": "object",
                     "dynamic": "strict",
@@ -612,13 +635,32 @@ class OpenSearchContextStore:
                         "source_version": {"type": "long"},
                     },
                 },
-                "source": {"type": "object", "dynamic": True},
-                "validity": {"type": "object", "dynamic": True},
-                "governance": {"type": "object", "dynamic": True},
-                "lineage": {"type": "object", "dynamic": True},
+                "source": {
+                    "properties": _typed("keyword", "system resource record_id version")
+                    | {"uri": {"type": "keyword", "index": False}}
+                },
+                "validity": {
+                    "properties": _typed("date", "source_updated_at indexed_at valid_from valid_to")
+                    | {"is_deleted": {"type": "boolean"}}
+                },
+                "governance": {
+                    "properties": _typed(
+                        "keyword",
+                        "classification policy_tags allowed_purposes region retention_class",
+                    )
+                },
+                "lineage": {
+                    "properties": _typed(
+                        "keyword", "event_id pipeline_version embedding_model content_hash"
+                    )
+                },
                 "trust_class": {"type": "keyword"},
             },
         }
+
+
+def _typed(field_type: str, names: str) -> dict[str, dict[str, str]]:
+    return {name: {"type": field_type} for name in names.split()}
 
 
 def _metadata_query_filters(filters: dict[str, tuple[str, ...]]) -> list[dict[str, Any]]:
@@ -693,6 +735,11 @@ def _is_version_conflict(error: Exception) -> bool:
         getattr(error, "status_code", None) == _CONFLICT
         or getattr(error, "status", None) == _CONFLICT
     )
+
+
+def _same_content(stored: dict[str, Any], document: dict[str, Any]) -> bool:
+    """Compare all but the vector, which OpenSearch rounds to 32-bit numbers when it stores it."""
+    return stored | {"content_vector": None} == document | {"content_vector": None}
 
 
 def is_permitted(source: dict[str, Any], request: SearchRequest) -> bool:

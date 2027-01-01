@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from opensearchpy.exceptions import ConflictError, RequestError, TransportError
+from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 
 from agentic_context_service.adapters.opensearch import (
     CanonicalTombstone,
     OpenSearchContextStore,
+    RejectedDocumentError,
     SearchRequest,
     TombstoneRequest,
     UpsertRequest,
+)
+
+CANONICAL_TEMPLATE = (
+    Path(__file__).resolve().parents[2] / "connectors/opensearch/index-template.json"
 )
 
 
@@ -39,6 +48,15 @@ async def test_schema_bootstrap_is_explicit_and_repeatable(client: Any) -> None:
     assert create["index"] == "acs-test-institutional-v1-000001"
     assert create["body"]["aliases"]["acs-test-institutional-write"]["is_write_index"] is True
     assert "dynamic" in create["body"]["mappings"]
+
+
+def test_the_adapter_provisions_exactly_the_canonical_index_template(client: Any) -> None:
+    canonical = json.loads(CANONICAL_TEMPLATE.read_text(encoding="utf-8"))
+
+    provisioned = OpenSearchContextStore(client, index_prefix="context").index_template
+
+    del canonical["_meta"], provisioned["_meta"]
+    assert provisioned == canonical
 
 
 @pytest.mark.asyncio
@@ -91,6 +109,61 @@ async def test_equal_canonical_replay_is_acknowledged_but_divergence_is_rejected
     client.get.return_value = {"_version": 7, "_source": {**document, "title": "forged"}}
     with pytest.raises(ValueError, match="divergent"):
         await store.index_canonical(document, 7)
+
+
+def _document(**fields: object) -> dict[str, Any]:
+    return {"tenant_id": "tenant-a", "document_id": "doc-1", "chunk_id": "chunk-1"} | fields
+
+
+def _already_stored(client: Any, version: int, document: dict[str, Any]) -> OpenSearchContextStore:
+    client.index.side_effect = ConflictError(409, "version_conflict_engine_exception", {})
+    client.get.return_value = {"_version": version, "_source": document}
+    return OpenSearchContextStore(client, index_prefix="acs-test")
+
+
+@pytest.mark.asyncio
+async def test_a_change_older_than_the_stored_one_is_ignored(client: Any) -> None:
+    store = _already_stored(client, 9, _document(validity={"is_deleted": True}))
+
+    await store.index_canonical(_document(title="an old title"), 7)
+
+
+@pytest.mark.asyncio
+async def test_a_replay_is_recognised_although_the_index_rounds_its_vector(client: Any) -> None:
+    store = _already_stored(client, 7, _document(content_vector=[0.10000000149011612]))
+
+    await store.index_canonical(_document(content_vector=[0.1]), 7)
+
+
+@pytest.mark.asyncio
+async def test_a_document_opensearch_refuses_is_reported_as_rejected(client: Any) -> None:
+    client.index.side_effect = RequestError(400, "mapper_parsing_exception", {})
+    store = OpenSearchContextStore(client, index_prefix="acs-test")
+
+    with pytest.raises(RejectedDocumentError, match="mapper_parsing_exception"):
+        await store.index_canonical(_document(), 7)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OpenSearchConnectionError("N/A", "connection refused", OSError("connection refused")),
+        TransportError(503, "no_shard_available_action_exception", {}),
+        RequestError(400, "index_closed_exception", {}),
+    ],
+    ids=["unreachable", "no shard", "index closed"],
+)
+async def test_a_failure_of_the_cluster_is_not_blamed_on_the_document(
+    client: Any, failure: TransportError
+) -> None:
+    client.index.side_effect = failure
+    store = OpenSearchContextStore(client, index_prefix="acs-test")
+
+    with pytest.raises(TransportError) as raised:
+        await store.index_canonical(_document(), 7)
+
+    assert raised.value is failure
 
 
 @pytest.mark.asyncio
