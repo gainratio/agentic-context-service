@@ -165,6 +165,8 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_initial_context", lambda: initial)
     monkeypatch.setattr(run_demo, "_update_source", lambda: "2")
     monkeypatch.setattr(run_demo, "_await_version", lambda _version: _result("NORTHSTAR-104", "2"))
+    delete_checks: list[bool] = []
+    monkeypatch.setattr(run_demo, "_verify_delete", lambda: delete_checks.append(True))
     monkeypatch.setattr(run_demo, "_deny_restricted", lambda: "explicitly denied")
     monkeypatch.setattr(
         run_demo,
@@ -193,6 +195,7 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_memory", fake_await_memory)
 
     assert run_demo.main() == 0
+    assert delete_checks == [True]
     assert searched == ["mem-created"]
     assert "proposed, agent-derived, untrusted" in capsys.readouterr().out
 
@@ -299,6 +302,77 @@ def test_await_version_gives_up_after_its_deadline(monkeypatch: pytest.MonkeyPat
 
     with pytest.raises(TimeoutError, match="CDC source version 2"):
         run_demo._await_version("2")
+
+
+class _TemporaryRow:
+    """The demo's temporary row and its searchable copy, with at most one fault."""
+
+    def __init__(self, fault: str | None = None) -> None:
+        self._fault = fault
+        self.writes = 0
+        self.found: list[dict[str, str]] = []
+
+    def psql(self, sql: str) -> str:
+        if sql == run_demo.WRITE_TEMPORARY_RULE:
+            return self._write()
+        assert sql == run_demo.DELETE_TEMPORARY_RULE
+        if self._fault != "a deleted row is still found":
+            self.found = []
+        return ""
+
+    def _write(self) -> str:
+        self.writes += 1
+        text = f"text {self.writes}"
+        if self._fault != "a row inserted again stays hidden" or self.writes == 1:
+            self.found = [{"text": text}]
+        return text
+
+    def request(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        assert path == "/v1/context:retrieve"
+        filters = cast(dict[str, object], payload["filters"])
+        assert filters["record_id"] == ["NORTHSTAR-TEMPORARY"]
+        return {"results": self.found}
+
+    def later_change(self, version: str) -> None:
+        if self._fault == "later changes stop arriving":
+            raise TimeoutError(f"CDC source version {version} was not visible")
+
+
+def _plug_in(monkeypatch: pytest.MonkeyPatch, row: _TemporaryRow) -> None:
+    clock = itertools.count(0.0, 10.0)
+    monkeypatch.setattr(run_demo, "_psql", row.psql)
+    monkeypatch.setattr(run_demo, "_request", row.request)
+    monkeypatch.setattr(run_demo, "_update_source", lambda: "3")
+    monkeypatch.setattr(run_demo, "_await_version", row.later_change)
+    monkeypatch.setattr(run_demo.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(run_demo.time, "sleep", lambda _seconds: None)
+
+
+def test_the_delete_check_inserts_the_same_row_twice_and_leaves_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = _TemporaryRow()
+    _plug_in(monkeypatch, row)
+
+    run_demo._verify_delete()
+
+    assert row.writes == 2
+    assert row.found == []
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "a deleted row is still found",
+        "later changes stop arriving",
+        "a row inserted again stays hidden",
+    ],
+)
+def test_the_delete_check_fails_when(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    _plug_in(monkeypatch, _TemporaryRow(fault))
+
+    with pytest.raises(TimeoutError):
+        run_demo._verify_delete()
 
 
 def test_await_memory_gives_up_after_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
