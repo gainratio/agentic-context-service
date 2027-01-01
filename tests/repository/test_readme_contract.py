@@ -12,16 +12,18 @@ import pytest
 ROOT = Path(__file__).parents[2]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 GETTING_STARTED = (ROOT / "docs/GETTING_STARTED.md").read_text(encoding="utf-8")
+ARCHITECTURE = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
 EXAMPLE = ROOT / "examples/quickstart/governed_retrieval.py"
 ARCHITECTURE_MAP = "docs/architecture/index.html"
 ARCHITECTURE_SOURCE = "docs/architecture/governed-context-flow.dataflow.json"
 MAX_TAGLINE = 120
 MAX_BADGES = 3
 MAX_PROSE_WORDS = 600
+# More links than this and a reader can't tell which one to open first.
+MAX_LEARN_MORE_LINKS = 6
 SECTIONS = ("## Try it", "## When to use it", "## What it does not do", "## Learn more")
 TECHNICAL_DOCS = ("docs/ARCHITECTURE.md", "docs/GETTING_STARTED.md")
-LEARN_MORE_LINKS = (
-    "docs/ARCHITECTURE.md",
+ALL_THE_DOCS = (
     "docs/GETTING_STARTED.md",
     "docs/architecture/README.md",
     ARCHITECTURE_MAP,
@@ -37,6 +39,7 @@ LEARN_MORE_LINKS = (
     "CHANGELOG.md",
     "ROADMAP.md",
     "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
 )
 # Internal vocabulary, hype, and the retired first-screen template. Matched as whole words,
 # case-insensitive, so the reader never meets words that mean something only to us.
@@ -71,9 +74,13 @@ def _intro() -> str:
     return README.split("## Try it", 1)[0]
 
 
-def _section(heading: str) -> str:
-    body = README.split(f"{heading}\n", 1)[1]
+def _section(heading: str, document: str = README) -> str:
+    body = document.split(f"\n{heading}\n", 1)[1]
     return body.split("\n## ", 1)[0]
+
+
+def _link_targets(markdown: str) -> list[str]:
+    return re.findall(r"\]\(([^)\s]+)\)", markdown)
 
 
 def _prose_words() -> int:
@@ -127,17 +134,22 @@ def test_try_it_starts_the_browser_demo_and_names_its_mode() -> None:
     assert "http://127.0.0.1:8090/demo/" in try_it
 
 
-def test_status_is_honest_about_the_tagged_release() -> None:
+def test_status_is_honest_about_the_release() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     version = project["version"]
     limits = _section("## What it does not do")
     assert version.startswith("0.")
     assert "Beta" in limits
-    assert "not published to PyPI" in limits
-    assert f"Version {version} is the current tagged release" in limits
-    assert "no tagged release" not in limits
-    assert "v0.1.0" in limits
-    assert "stale" in limits
+    assert "not on PyPI" in limits
+    assert f"v{version} is the current tagged release and v0.1.0 is stale" in ARCHITECTURE
+
+
+def test_reader_can_see_how_to_use_their_own_data() -> None:
+    targets = _link_targets(_section("## Try it"))
+    assert "docs/ARCHITECTURE.md#use-your-own-data" in targets
+    assert "docs/ARCHITECTURE.md#use-it-in-your-own-code" in targets
+    assert "\n## Use your own data\n" in ARCHITECTURE
+    assert "\n## Use it in your own code\n" in ARCHITECTURE
 
 
 def test_developer_guide_says_what_the_local_checks_leave_out() -> None:
@@ -146,14 +158,20 @@ def test_developer_guide_says_what_the_local_checks_leave_out() -> None:
     assert "same checks as CI" not in GETTING_STARTED
 
 
-def test_learn_more_links_every_technical_doc() -> None:
-    more = _section("## Learn more")
-    missing = [doc for doc in LEARN_MORE_LINKS if f"]({doc})" not in more]
-    assert not missing, f"Learn more is missing links: {missing}"
+def test_learn_more_is_a_short_list_that_ends_with_all_the_docs() -> None:
+    bullets = [line for line in _section("## Learn more").splitlines() if line.startswith("- ")]
+    assert len(_link_targets("\n".join(bullets))) <= MAX_LEARN_MORE_LINKS
+    assert _link_targets(bullets[-1]) == ["docs/ARCHITECTURE.md#all-the-docs"]
 
 
-def test_architecture_map_is_linked_and_its_source_exists() -> None:
-    assert f"]({ARCHITECTURE_MAP})" in README
+def test_all_the_docs_lists_every_doc() -> None:
+    listed = _link_targets(_section("## All the docs", ARCHITECTURE))
+    found = {(ROOT / "docs" / target).resolve() for target in listed}
+    missing = [doc for doc in ALL_THE_DOCS if (ROOT / doc).resolve() not in found]
+    assert not missing, f"All the docs is missing: {missing}"
+
+
+def test_architecture_map_and_its_source_exist() -> None:
     assert (ROOT / ARCHITECTURE_MAP).is_file()
     assert (ROOT / ARCHITECTURE_SOURCE).is_file()
 

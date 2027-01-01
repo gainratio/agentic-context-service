@@ -64,6 +64,80 @@ import no vendor library. See [ADR 0001](adr/0001-hexagonal-context-plane.md).
   [fulfillment agent](../examples/fulfillment-agent/README.md).
 - Produce reproducible retrieval-quality evidence from a checked-in corpus with `make eval`.
 
+## Use your own data
+
+Start with [the full version](#the-local-showcase), which runs in Docker. It reads PostgreSQL
+tables, and each row becomes one record that assistants can find. There is no ready-made import for
+files, wikis, or other databases. For those you write a connector that follows
+[this contract](../connectors/filesystem/README.md).
+
+These steps add a table of help-desk answers, called `faq`, and an assistant that may read it.
+
+**1. Make the table.** The service needs all nine columns. Their names come from the demo shop.
+
+| Column | What goes in it |
+| --- | --- |
+| `sku` | The record's own ID |
+| `brand` | A word to filter by |
+| `market` | A country or region to filter by |
+| `title` | A short name for the record |
+| `content` | The text that is searched and sent back |
+| `classification` | How sensitive it is: `public`, `internal`, `confidential`, or `restricted` |
+| `allowed_purposes` | The jobs that may see it, such as `customer-support` |
+| `source_version` | The version number shown with each answer. Raise it with every change |
+| `updated_at` | When the record last changed |
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml exec -T postgres psql -U context -d context <<'SQL'
+CREATE TABLE faq (
+    sku TEXT PRIMARY KEY, brand TEXT NOT NULL, market TEXT NOT NULL,
+    title TEXT NOT NULL, content TEXT NOT NULL, classification TEXT NOT NULL,
+    allowed_purposes TEXT[] NOT NULL, source_version BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+);
+SQL
+```
+
+**2. Tell the service to copy it.** In `connectors/postgres-debezium/connector.json`, set
+`"table.include.list": "public.pricing_rules,public.faq"`. In `deploy/compose/docker-compose.yml`,
+add `,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`.
+
+**3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
+list under `corpora_by_purpose`. Records from your own tables are in the group called `source`. The
+same file says how sensitive a record each job may see, under `classifications_by_entitlement`.
+
+**4. Add your assistant.** In `deploy/compose/docker-compose.yml`, replace the API's `ACS_DEMO_TOKEN`
+line with the one below, and remove `ACS_DEMO_TOKEN` from `.env`. `entitlements` lists the jobs the
+assistant may ask for. Leave `tenant_id` as it is: every row is filed under that company name.
+
+```yaml
+      ACS_ASSISTANTS: '[{"token":"help-desk-token","subject":"help-desk","tenant_id":"demo-retail","teams":["support"],"entitlements":["customer-support"]}]'
+```
+
+**5. Restart, then add rows.** Do it in this order. Rows that were there before the restart are not
+copied until you change them.
+
+```bash
+make down && make up
+docker compose -f deploy/compose/docker-compose.yml exec -T postgres psql -U context -d context <<'SQL'
+INSERT INTO faq VALUES ('FAQ-1', 'ACME', 'US', 'Boot returns',
+    'Customers can return boots within 45 days.', 'public', ARRAY['customer-support'], 1, now());
+SQL
+```
+
+**6. Ask.** Copy [`ask_the_service.py`](../examples/client/ask_the_service.py), shown in the next
+section. In your copy, use port `8080`, the API's `ACS_SIGNING_SECRET` from `docker-compose.yml`, the
+token `help-desk-token`, the purpose `customer-support`, and the corpora `["source"]`. Ask "How many
+days to return boots?" and it prints:
+
+```text
+Customers can return boots within 45 days.
+  from postgres://catalog/faq/FAQ-1 version 1
+```
+
+When you change a row, the new version is in search within seconds. That includes
+`allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
+it.
+
 ## Use it in your own code
 
 Your assistant calls the service over HTTP: one `POST /v1/context:retrieve` per question. Any
@@ -420,3 +494,18 @@ correction and erasure, SDKs, signed policy bundles, and a production Helm examp
 
 It does not turn OpenSearch into a transactional system of record, promise synchronous CDC
 visibility, execute business transactions, promote memory autonomously, or require Kubernetes.
+
+## All the docs
+
+- **Understand it:** [five-minute version](architecture/README.md),
+  [interactive map](architecture/index.html), [full specification](specification.md), and
+  [design decisions](adr/).
+- **Call it:** [API contract](../packages/contracts/openapi.yaml) and [examples](../examples/).
+- **Run it:** [operations](operations.md), [backup and recovery](backup-recovery.md), and the
+  [threat model](threat-model/README.md).
+- **Measured speed:** [offline](../reports/performance.md) and
+  [full version](../reports/performance-stack.md).
+- **Work on it:** [getting started](GETTING_STARTED.md), [contributing](../CONTRIBUTING.md),
+  [changelog](../CHANGELOG.md), and [roadmap](../ROADMAP.md).
+- **Security and license:** [report a problem](../SECURITY.md), [license](../LICENSE), and
+  [third-party notices](../THIRD_PARTY_NOTICES.md).

@@ -17,7 +17,7 @@ and sets aside everything that assistant may not see. Then it searches what is l
 a few short passages. Each one says which record it came from and how old it is. You run the
 service on your own machines.
 
-![The demo page after the pricing assistant asks "What is the discount limit for NS-100?": four plain steps show the question, what the service did (checked the signature, blocked 4 of 7 records), the 3 facts sent back with their sources, and why it matters](docs/assets/live-demo.gif)
+![The demo page. The pricing assistant asks for the discount limit on a shoe. The page shows how many records were held back, the 3 facts it got, and where each one came from.](docs/assets/live-demo.gif)
 
 ## Try it
 
@@ -30,18 +30,26 @@ cd agentic-context-service
 make demo
 ```
 
-The first run downloads about 200 MB, so give it a minute or two. Then your browser opens
-http://127.0.0.1:8090/demo/. Press Ctrl+C to stop it.
+The first run downloads about 200 MB, so it takes a minute or two. Then your browser opens
+http://127.0.0.1:8090/demo/. Press Ctrl+C to stop.
 
 You get a made-up shoe shop. Ask for the discount limit as the pricing assistant, and you see the
 20% rule and the record it came from. Ask again as the help desk assistant, and you get the
 approved 15% sale instead. The page lists what was held back, and why. It is an offline demo:
 nothing leaves your computer.
 
+To use your own records, run the [full version](docs/ARCHITECTURE.md#the-local-showcase) in Docker
+and [follow this guide](docs/ARCHITECTURE.md#use-your-own-data):
+
+1. Your records go in a PostgreSQL table, one row each.
+2. Each row says which jobs may see it, such as `customer-support`. One file holds the other rules.
+3. Each assistant gets its own token and asks with
+   [one web request](docs/ARCHITECTURE.md#use-it-in-your-own-code).
+
 ## When to use it
 
-Use it when you have several assistants, rules about who may see what, and a need to trace every
-answer back to a record.
+Use it when you have several assistants, rules about who may see what, and a need to know where
+each answer came from.
 
 If you have one assistant and one data source, let it query the source directly. If everyone may
 read everything, a vector database is simpler. If you don't want to run anything, use a hosted
@@ -49,30 +57,25 @@ product.
 
 ## What it does not do
 
-- It is Beta. Version 0.1.1 is the current tagged release and is not published to PyPI, so you
-  install it from this repository. Skip the stale v0.1.0 tag, which uses packages with known
-  security holes.
+- It is Beta, and not on PyPI. Install the current version from this repository.
+- It reads PostgreSQL. For files or other databases, you write the import.
 - It is not a chat app. It is the lookup your assistants call.
 - It has no single sign-on. Each assistant gets a fixed secret token, or you
   [plug in your own login](docs/ARCHITECTURE.md#security-and-trust-model).
 - It keeps a searchable copy of your data, so a change in your database shows up a moment later.
 - The Docker setup is for trying it on a laptop, not for production.
-- It can't protect you from someone who controls the server, or from what an AI company does with
-  text you send it. Nothing leaves your machines unless you turn on the live AI mode.
+- It sends nothing outside your machines
+  [by default](docs/ARCHITECTURE.md#what-leaves-your-machines). But if your assistant runs on an AI
+  company's model, that company sees what your assistant gets.
+- It can't protect you from someone who controls the server.
 
 ## Learn more
 
-- [How it works](docs/ARCHITECTURE.md): the API, the security model, and every setting. There is a
-  [five-minute version](docs/architecture/README.md) and an
-  [interactive map](docs/architecture/index.html).
-- [Run the full version in Docker](docs/ARCHITECTURE.md#the-local-showcase).
-- [Operations](docs/operations.md), [backup and recovery](docs/backup-recovery.md), and the
-  [threat model](docs/threat-model/README.md).
-- [API contract](packages/contracts/openapi.yaml), [examples](examples/), and the
-  [full specification](docs/specification.md).
-- Measured speed: [offline](reports/performance.md) and [full version](reports/performance-stack.md).
-- [Work on the code](docs/GETTING_STARTED.md), [contribute](CONTRIBUTING.md),
-  [design decisions](docs/adr/), [changelog](CHANGELOG.md), and [roadmap](ROADMAP.md).
-- [Report a security problem](SECURITY.md).
+- [How it works in five minutes](docs/architecture/README.md)
+- [The details](docs/ARCHITECTURE.md): API, security, and settings
+- [Keep it running](docs/operations.md)
+- [Work on the code](docs/GETTING_STARTED.md)
+- [Report a security problem](SECURITY.md)
+- [All the docs](docs/ARCHITECTURE.md#all-the-docs)
 
 MIT licensed. See [LICENSE](LICENSE).
