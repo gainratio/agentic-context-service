@@ -26,5 +26,9 @@ hidden: on Linux, the optional `demo` extra resolves `torch` from the PyTorch CP
 (`https://download.pytorch.org/whl/cpu`), producing a local version such as `2.14.1+cpu` that is
 not published on PyPI. `pip-audit`'s default PyPI service therefore cannot look up that exact
 version and reports it as skipped, not as clean. On macOS and Windows the same extra resolves the
-PyPI `torch` release, which `pip-audit` does audit. Before a release, check the PyTorch project's
-security advisories for the CPU build; do not add a blanket ignore for `torch`.
+PyPI `torch` release, which `pip-audit` does audit.
+
+The weekly security audit closes most of that gap. It asks about every package in `uv.lock`, and
+about `torch` under its public version, `2.14.1`. It can't know about a problem that only the CPU
+build has, so before a release, check the PyTorch project's security advisories for the CPU build;
+do not add a blanket ignore for `torch`.

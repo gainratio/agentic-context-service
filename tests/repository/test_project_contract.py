@@ -173,10 +173,10 @@ def test_project_is_mit_licensed_everywhere_it_states_its_license() -> None:
         assert "apache" not in (ROOT / path).read_text().lower(), path
 
 
-# gainratio/ci (moved from hseshadr/ci, same history) main at #83; must stay at or after #46
-# (dd19871: greenMain tolerates GitHub's rerun created_at skew). A pin below it blocks
-# releases whenever main CI is re-run.
-CI_MODULE_PIN = "8420264d5560b0817579d9c5323ae3a69ce4558d"
+# gainratio/ci (moved from hseshadr/ci, same history) main at #109; must stay at or after it.
+# With an older pin, the weekly security audit accepts a uv.lock that is out of date and passes
+# over packages it can't look up, such as the CPU build of torch.
+CI_MODULE_PIN = "03e7c5cb184e3b91fafa1ee65b87e4e0da3df185"
 
 
 def test_ci_modules_pinned_to_reviewed_commit() -> None:
@@ -346,3 +346,10 @@ def test_make_up_runs_the_docker_memory_preflight_before_compose() -> None:
     assert tasks["up"] == ["docker-memory-check", "compose-up"]
     assert tasks["docker-memory-check"] == "python -m scripts.check_docker_memory"
     assert tasks["compose-up"].startswith("docker compose -f deploy/compose/docker-compose.yml up")
+
+
+def test_make_up_runs_the_code_that_is_checked_out() -> None:
+    """Without --build, somebody who takes a new version goes on with the images of the old one."""
+    tasks = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["poe"]["tasks"]
+
+    assert "--build" in tasks["compose-up"].split()

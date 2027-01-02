@@ -570,7 +570,8 @@ async def run() -> None:
 
 
 def main() -> None:
-    asyncio.run(run())
+    with suppress(KeyboardInterrupt):  # Ctrl-C is how a replay is ended.
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

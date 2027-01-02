@@ -19,11 +19,15 @@ class RecordedMessage:
 
 
 class FakeKafkaConsumer:
-    """Hand out messages as aiokafka does: an error in `value_deserializer` stops the reader."""
+    """Hand out the messages of a topic to a group that reads it for the first time.
+
+    As with aiokafka, an error in `value_deserializer` stops the reader.
+    """
 
     def __init__(self, messages: Iterable[RecordedMessage]) -> None:
         self._messages = iter(messages)
         self._deserialize: Callable[[bytes | None], Any] | None = None
+        self._commits_by_itself = True
         self.commits = 0
         self.stopped = False
 
@@ -31,10 +35,15 @@ class FakeKafkaConsumer:
         self,
         *_topics: str,
         value_deserializer: Callable[[bytes | None], Any] | None = None,
+        enable_auto_commit: bool = True,
+        auto_offset_reset: str = "latest",
         **_settings: object,
     ) -> Self:
-        """Take the place of the `aiokafka.AIOKafkaConsumer` class."""
+        """Take the place of the `aiokafka.AIOKafkaConsumer` class, with its defaults."""
         self._deserialize = value_deserializer
+        self._commits_by_itself = enable_auto_commit
+        if auto_offset_reset != "earliest":
+            self._messages = iter(())  # It starts after the last message there is.
         return self
 
     def __aiter__(self) -> Self:
@@ -45,6 +54,7 @@ class FakeKafkaConsumer:
             message = next(self._messages)
         except StopIteration as error:
             raise StopAsyncIteration from error
+        self.commits += self._commits_by_itself
         if self._deserialize is None:
             return message
         return replace(message, value=self._deserialize(message.value))

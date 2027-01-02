@@ -159,9 +159,10 @@ doesn't send a long text (see step 2). The record then leaves search until you c
 because its old version may allow what the new one forbids.
 [This command](operations.md#failure-playbooks) shows which changes were refused, and why.
 
-When you delete a row, it leaves search within seconds, and the index forgets its text. It keeps only
-the row's ID, its table, and when it was deleted, so that an older change that arrives late can't
-bring the row back. The service doesn't see `TRUNCATE`, though. Empty a table with `DELETE` instead,
+When you delete a row, it leaves search within seconds. The index keeps only the row's ID, its table,
+and when it was deleted, so that an older change that arrives late can't bring the row back. Copies
+of the old text stay on disk for longer: in Kafka for a week or more, and in OpenSearch's files until
+it tidies them up. The service doesn't see `TRUNCATE`, though. Empty a table with `DELETE` instead,
 or its rows stay in search.
 
 ## Use it in your own code

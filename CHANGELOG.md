@@ -28,7 +28,7 @@ versioning.
   text and gives it back, and checks that the text is still whole. Then it kills PostgreSQL, and
   checks that a later change still arrives.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
-  Docker setup, the policies, the indexer, or the demo. No check had ever started PostgreSQL,
+  Docker setup, the policies, the code in `src`, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
 
 ### Changed
@@ -69,13 +69,16 @@ versioning.
     zeros.
   - A row deleted while Debezium was still reading the table for the first time would have stayed.
 
-  Rows you deleted with an earlier version may still be in your index. To clear them, let the
-  indexer read everything Kafka still holds (seven days by default) once more, and press Ctrl-C when
-  they are gone:
+  If you deleted rows with an earlier version, they may still be in search, and the copying may
+  have stopped. These commands repair both. The last one reads everything Kafka still holds (seven
+  days by default) once more. Press Ctrl-C when the rows are gone.
 
   ```sh
+  make down
+  git pull
+  make up
   docker compose -f deploy/compose/docker-compose.yml run --rm \
-    -e ACS_KAFKA_GROUP_ID=reread-once indexer
+    -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
   ```
 - **A long text stays whole when another column of its row changes.** PostgreSQL leaves a text of more
   than about 2 KB out of a change that doesn't touch it. Search then held
@@ -86,10 +89,12 @@ versioning.
   database, Docker still said "healthy", and `make up` didn't help. The Docker stack now starts
   Debezium's failed task again by itself, and calls Debezium unhealthy until it runs. If you run Kafka
   Connect yourself, [here is what to watch](docs/operations.md#failure-playbooks).
+- After you take a new version of the code, `make up` now builds and starts it. Before, it went on
+  with the old one.
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
-  The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
-  can't be written to, nothing is set aside: the same message is read again until it works, as
-  before.
+  The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down or full, or its
+  index is closed, nothing is set aside: the same message is read again until it works, as before.
+  A row that fails in an ingest pipeline you added yourself is set aside, though.
 - **Good changes are no longer set aside after a crash.** Debezium sends its last changes once more
   when it or PostgreSQL was killed. The indexer took each for a contradiction and put it into
   `context.dlq`: 72 of them in one test. Search stayed right.
