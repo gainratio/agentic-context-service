@@ -34,8 +34,18 @@ dependency error. Do not bypass policy. Restore OPA/bundle and verify deny/allow
 checkpoint, and source freshness endpoint. Never manually advance a checkpoint. Replay only after
 the write path is healthy.
 
-**DLQ:** retain reason, immutable payload reference, and trace ID; correct schema/data; replay with
-the supported command; verify one logical version and checkpoint advancement after indexing.
+**DLQ:** the Kafka topic `context.dlq` keeps each message the indexer couldn't use, exactly as it
+arrived. The header `reason` says what is wrong with it, and `origin` says where it was
+(`topic/partition/offset`). Correct the row in the source database, and it is copied again.
+
+**Replay:** to apply everything Kafka still holds (seven days by default) once more, run a second
+indexer under a group name that is new, and press Ctrl-C when it has caught up. A change that is
+older than what search holds is ignored, so nothing goes back in time.
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml run --rm \
+  -e ACS_KAFKA_GROUP_ID=reread-once indexer
+```
 
 **OpenSearch incident:** keep ingestion offsets safe, avoid dual writes, restore from tested backup
 or shadow-reindex source snapshots, validate counts/hashes, then atomically move aliases.
