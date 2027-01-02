@@ -12,7 +12,7 @@ Each message holds the whole row as it is now, and only that:
 - `transforms.sendEachRowOnce` drops the old row that comes with it, so that a row can be almost as
   large as a Kafka message, 1 MB. A deleted row is named by the message's key.
 
-A row that is larger is skipped, and [only Debezium's log says so](../../docs/operations.md#failure-playbooks).
+A larger row is skipped, and only [Debezium's log](../../docs/operations.md#failure-playbooks) says so.
 
 `scripts/seed_demo.py` uses Debezium's idempotent `PUT /connectors/{name}/config` endpoint. The
 indexer consumes `catalog.public.pricing_rules` and `fulfillment.public.fulfillment_rules` with
@@ -22,3 +22,16 @@ durable DLQ acknowledgement.
 
 Production credentials belong in a secrets manager, not this file. The checked-in password is a
 local-only synthetic default shared with Compose.
+
+## If the connector's user doesn't own the tables
+
+In the Docker version it does, so the connector sets everything up by itself. Anywhere else, a user
+with `REPLICATION` and `SELECT` is enough if the owner runs this once, naming every table that the
+connector reads:
+
+```sql
+CREATE PUBLICATION dbz_publication FOR TABLE public.faq;
+ALTER TABLE public.faq REPLICA IDENTITY FULL;
+```
+
+Then set `publication.autocreate.mode` to `disabled` in the connector's file.

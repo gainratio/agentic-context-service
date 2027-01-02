@@ -111,7 +111,8 @@ The second line changes your database. When the connector starts, it runs
 `ALTER TABLE public.faq REPLICA IDENTITY FULL`, and the same for the other table. PostgreSQL then
 sends the whole row with every change. Otherwise it leaves out a long text that hasn't changed. The
 price is that it also writes the old row to its log. If the connector's database user doesn't own
-the table, ask the owner to run that command once.
+the table, the owner has to run that command once, and
+[one more](../connectors/postgres-debezium/README.md#if-the-connectors-user-doesnt-own-the-tables).
 
 **3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
 list under `corpora_by_purpose`. Records from your own tables are in the group called `source`. The
