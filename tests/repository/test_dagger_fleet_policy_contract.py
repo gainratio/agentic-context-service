@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -237,6 +238,21 @@ def test_full_stack_runs_the_documented_commands_on_a_docker_of_its_own() -> Non
         assert marker in body
     commands = re.findall(r"^uv run poe ([\w-]+)$", MODULE.read_text(), flags=re.MULTILINE)
     assert commands == ["up", "seed", "stack-demo"]
+
+
+@pytest.mark.parametrize(("bad_answers", "calls"), [(0, 1), (2, 3), (9, 3)])
+def test_full_stack_fetches_the_images_again_after_a_bad_answer(
+    bad_answers: int, calls: int, tmp_path: Path
+) -> None:
+    fetch = re.search(r"^for .*?^done$", MODULE.read_text(), flags=re.MULTILINE | re.DOTALL)
+    assert fetch
+    docker = f'docker() {{ echo "$*" >> calls; [ "$(wc -l < calls)" -gt {bad_answers} ]; }}'
+    script = f"{docker}\nsleep() {{ :; }}\n{fetch[0]}"
+
+    subprocess.run(["/bin/sh", "-ec", script], cwd=tmp_path, check=True)
+
+    pull = "compose -f deploy/compose/docker-compose.yml pull --quiet --ignore-buildable"
+    assert (tmp_path / "calls").read_text().splitlines() == [pull] * calls
 
 
 def test_every_path_that_starts_the_full_stack_check_exists() -> None:
