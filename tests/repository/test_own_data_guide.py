@@ -36,7 +36,7 @@ ROW: dict[str, Any] = {
 
 
 def _event(row: dict[str, Any]) -> dict[str, Any]:
-    source = {"name": "catalog", "connector": "postgresql", "table": "faq", "lsn": 1}
+    source = {"name": "catalog", "connector": "postgresql", "table": "faq", "lsn": 1, "ts_ms": 1}
     return {"op": "c", "ts_ms": 1, "after": row, "source": source}
 
 

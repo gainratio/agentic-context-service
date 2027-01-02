@@ -67,7 +67,12 @@ def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
     return {
         "before": row if operation == "d" else None,
         "after": None if operation == "d" else row,
-        "source": {"connector": "postgresql", "table": "pricing_rules", "lsn": lsn},
+        "source": {
+            "connector": "postgresql",
+            "table": "pricing_rules",
+            "lsn": lsn,
+            "ts_ms": 1_789_819_199_000,
+        },
         "op": operation,
         "ts_ms": 1_789_819_200_000,
     }
@@ -357,7 +362,7 @@ async def test_a_delete_marker_names_the_record_and_keeps_nothing_it_said(
     assert request.document["source"]["record_id"] == "BOOT-1"
     assert request.document["source"]["resource"] == delete["source"]["table"]
     assert request.document["validity"]["is_deleted"] is True
-    deleted_at = datetime.fromtimestamp(delete["ts_ms"] / 1_000, UTC)
+    deleted_at = datetime.fromtimestamp(delete["source"]["ts_ms"] / 1_000, UTC)
     assert request.document["validity"]["valid_to"] == deleted_at.isoformat()
     kept = json.dumps(request.document)
     assert not [text for text in ("Boots", "Rule for", "EXAMPLE") if text in kept]
