@@ -94,11 +94,17 @@ def test_local_indexer_consumes_every_declared_showcase_cdc_topic() -> None:
 
 
 @pytest.mark.parametrize("name", ["connector.json", "fulfillment-connector.json"])
-def test_postgresql_sends_the_whole_row_of_exactly_the_tables_a_connector_reads(name: str) -> None:
+def test_a_connector_gets_the_whole_row_of_the_tables_it_reads_and_sends_it_once(name: str) -> None:
     connector = json.loads((ROOT / "connectors/postgres-debezium" / name).read_text())
     tables = connector["table.include.list"].split(",")
+    transform = f"transforms.{connector['transforms']}"
 
     assert connector["replica.identity.autoset.values"] == ",".join(f"{t}:FULL" for t in tables)
+    # With the old row beside the new one, a row of half a megabyte no longer fits in a message.
+    assert (
+        connector[f"{transform}.type"] == "org.apache.kafka.connect.transforms.ReplaceField$Value"
+    )
+    assert connector[f"{transform}.exclude"] == "before"
 
 
 def test_inward_layers_import_no_vendor_frameworks() -> None:

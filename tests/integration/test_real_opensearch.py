@@ -137,14 +137,14 @@ async def test_a_program_that_starts_again_keeps_what_the_index_holds(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("replica_identity", ["default", "full"])
+@pytest.mark.parametrize("sent", ["default", "full", "shipped"])
 @pytest.mark.parametrize("source", ["pricing", "fulfillment"])
 async def test_a_deleted_row_is_hidden_and_every_later_change_still_arrives(
-    source: str, replica_identity: str, index: RealIndex, recorded_topic: ReadTopic
+    source: str, sent: str, index: RealIndex, recorded_topic: ReadTopic
 ) -> None:
     purpose = f"{source}-analysis"
     insert_boot, insert_sock, delete_boot, empty, update_sock, insert_boot_again = recorded_topic(
-        f"{source}_rules-{replica_identity}"
+        f"{source}_rules-{sent}"
     )
 
     await index.deliver(insert_boot, insert_sock)
@@ -199,7 +199,7 @@ def _text_of(message: RecordedMessage) -> str:
 async def test_a_long_text_survives_a_change_that_takes_a_job_off(
     index: RealIndex, recorded_topic: ReadTopic
 ) -> None:
-    insert, take_a_job_off = recorded_topic("pricing_rules-long-full")
+    insert, take_a_job_off = recorded_topic("pricing_rules-long-shipped")
     long_text = _text_of(insert)
 
     await index.deliver(insert)

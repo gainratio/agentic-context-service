@@ -144,17 +144,10 @@ class CdcNormalizer:
         return operation
 
     def _row(self, event: Mapping[str, Any]) -> dict[str, Any]:
-        """Return the row as it is now, or as Debezium knows a deleted one.
-
-        Unless the table has REPLICA IDENTITY FULL, that is the key, and a blank in every other
-        column.
-        """
-        row_key = "before" if self._operation(event) == "d" else "after"
-        row = event.get(row_key)
-        if not isinstance(row, dict):
-            raise ValueError(f"Debezium {row_key} row is required")
-        if row.get("sku") in (None, ""):
-            raise ValueError("Debezium row sku is required")
+        """Return the row as it is now. Of a deleted one, only the key is sure to be there."""
+        row = event.get("before" if self._operation(event) == "d" else "after")
+        if not isinstance(row, dict) or row.get("sku") in (None, ""):
+            raise ValueError("Debezium named no row: sku must be the table's primary key")
         return row
 
     @staticmethod
@@ -360,7 +353,7 @@ async def process_record(
     message is read again.
     """
     try:
-        event = decode_json_object(message.value)
+        event = _event(message)
         showcase = await processor.process(event) if event is not None else None
     except (UnusableMessageError, RejectedDocumentError) as error:
         await dlq.publish(message, str(error)[:_MAX_DLQ_REASON])
@@ -369,6 +362,17 @@ async def process_record(
     if showcase is not None and showcase_publisher is not None:
         await showcase_publisher.publish(showcase)
     await consumer.commit()
+
+
+def _event(message: KafkaMessage) -> dict[str, Any] | None:
+    """Return the change in a message, or None for the empty one that follows a delete.
+
+    The connector sends a row only as it is now, so a deleted one is named by the message's key.
+    """
+    event = decode_json_object(message.value)
+    if event is None or event.get("op") != "d" or event.get("before"):
+        return event
+    return event | {"before": decode_json_object(message.key)}
 
 
 def _require_long_values(row: Mapping[str, Any], source: Mapping[str, Any]) -> None:
