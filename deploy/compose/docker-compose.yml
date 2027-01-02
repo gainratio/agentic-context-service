@@ -112,13 +112,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 3
-      start_period: 150s
+      start_period: 150s  # Its first start can take more than a minute.
     restart: unless-stopped
 
   debezium-init:
     image: curlimages/curl:8.16.0
     depends_on:
       # Not service_healthy: a wrong setting makes Debezium unhealthy, and this sends the right one.
+      # So the first command waits for an answer, as long as Debezium's start_period.
       debezium: {condition: service_started}
     volumes:
       - ../../connectors/postgres-debezium/connector.json:/connector.json:ro
@@ -126,7 +127,7 @@ services:
       - /bin/sh
       - -ec
       - >-
-        curl --silent --fail --output /dev/null --retry 75 --retry-delay 2 --retry-all-errors
+        curl --silent --fail --output /dev/null --retry 150 --retry-delay 1 --retry-all-errors
         http://debezium:8083/connectors;
         code=$$(curl --silent --output /tmp/response --write-out '%{http_code}'
         -X PUT -H 'Content-Type: application/json'
@@ -138,15 +139,13 @@ services:
   fulfillment-debezium-init:
     image: curlimages/curl:8.16.0
     depends_on:
-      debezium: {condition: service_started}
+      debezium-init: {condition: service_completed_successfully}  # It has waited for Debezium.
     volumes:
       - ../../connectors/postgres-debezium/fulfillment-connector.json:/connector.json:ro
     command:
       - /bin/sh
       - -ec
       - >-
-        curl --silent --fail --output /dev/null --retry 75 --retry-delay 2 --retry-all-errors
-        http://debezium:8083/connectors;
         code=$$(curl --silent --output /tmp/response --write-out '%{http_code}'
         -X PUT -H 'Content-Type: application/json'
         --data-binary @/connector.json
@@ -155,10 +154,11 @@ services:
     restart: "no"
 
   # Debezium gives up when PostgreSQL is away for more than about ten seconds. Nothing is copied
-  # then until somebody starts its task again, so this does it.
+  # then until somebody starts its task again, so this does it. Every try that fails adds about
+  # 340 lines to Debezium's log, so it waits 30 seconds in between.
   debezium-restart:
     image: curlimages/curl:8.16.0
-    init: true
+    init: true  # Without it, the shell keeps `make down` waiting for ten seconds.
     command:
       - /bin/sh
       - -c

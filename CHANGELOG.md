@@ -25,8 +25,8 @@ versioning.
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
 - `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
   does this twice, and checks each time that search follows. It also takes a job off a row with a long
-  text and gives it back, and checks that the text is still whole. At the end it kills PostgreSQL,
-  and checks that a later change still arrives.
+  text and gives it back, and checks that the text is still whole. Then it kills PostgreSQL, and
+  checks that a later change still arrives.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
   Docker setup, the policies, the indexer, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.

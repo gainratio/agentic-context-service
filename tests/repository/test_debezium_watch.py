@@ -14,7 +14,6 @@ import yaml
 
 ROOT = Path(__file__).parents[2]
 SERVICES = yaml.safe_load((ROOT / "deploy/compose/docker-compose.yml").read_text())["services"]
-REGISTERING = [name for name in SERVICES if name.endswith("debezium-init")]
 ONE_ROUND = '[ "$(wc -l < "$0.calls")" -eq 1 ]'  # `sleep` fails the second time, so the loop ends.
 # The curl image has the small tools of BusyBox. Its grep knows -q, but no --quiet.
 BUSYBOX_GREP = f'case $1 in --*) exit 2 ;; esac; exec {shutil.which("grep")} "$@"'
@@ -89,9 +88,9 @@ def _started_again(shell: Shell) -> set[str]:
 
 
 def test_every_connector_that_has_failed_is_started_again_and_no_other(shell: Shell) -> None:
+    command = SERVICES["debezium-restart"]["command"][-1]
     curl = _connect(retail="FAILED", fulfillment="RUNNING", added_by_you="FAILED")
 
-    command = SERVICES["debezium-restart"]["command"][-1]
     shell.run(command, curl=curl, sleep=ONE_ROUND, grep=BUSYBOX_GREP)
 
     assert _started_again(shell) == {"retail", "added_by_you"}
@@ -102,8 +101,12 @@ def test_the_watching_service_comes_back_with_debezium_after_a_computer_restart(
     assert SERVICES["debezium-restart"]["restart"] == SERVICES["debezium"]["restart"]
 
 
-@pytest.mark.parametrize("name", REGISTERING)
-def test_a_corrected_connector_can_be_registered_while_debezium_is_not_healthy(name: str) -> None:
+def test_a_corrected_connector_can_be_registered_while_debezium_is_not_healthy() -> None:
     # A wrong setting makes the task fail. Only registering the corrected file ends that.
-    assert SERVICES[name]["depends_on"] == {"debezium": {"condition": "service_started"}}
-    assert "--retry-all-errors" in SERVICES[name]["command"][-1]
+    first, second = SERVICES["debezium-init"], SERVICES["fulfillment-debezium-init"]
+
+    assert first["depends_on"] == {"debezium": {"condition": "service_started"}}
+    assert "--retry-all-errors" in first["command"][-1]
+    assert second["depends_on"] == {
+        "debezium-init": {"condition": "service_completed_successfully"}
+    }

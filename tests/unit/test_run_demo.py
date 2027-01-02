@@ -272,11 +272,17 @@ def test_await_initial_context_retries_while_the_api_warms_up(
 _RUNAWAY_LIMIT = 50
 
 
-def _stall_the_api(monkeypatch: pytest.MonkeyPatch, failure: Exception | None = None) -> None:
-    # The fake clock jumps 10 s per read, so a loop that honours its deadline stops after a few
-    # calls. A loop that ignores it hits the runaway limit and fails fast instead of hanging.
-    calls = itertools.count(1)
+def _hurry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the clock jump ten seconds each time it is read, and never sleep."""
     clock = itertools.count(0.0, 10.0)
+    monkeypatch.setattr(run_demo.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(run_demo.time, "sleep", lambda _seconds: None)
+
+
+def _stall_the_api(monkeypatch: pytest.MonkeyPatch, failure: Exception | None = None) -> None:
+    # A loop that honours its deadline stops after a few calls. A loop that ignores it hits the
+    # runaway limit and fails fast instead of hanging.
+    calls = itertools.count(1)
 
     def stalled_request(*_args: object) -> dict[str, object]:
         if next(calls) > _RUNAWAY_LIMIT:
@@ -286,8 +292,7 @@ def _stall_the_api(monkeypatch: pytest.MonkeyPatch, failure: Exception | None = 
         return {"results": [], "items": []}
 
     monkeypatch.setattr(run_demo, "_request", stalled_request)
-    monkeypatch.setattr(run_demo.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(run_demo.time, "sleep", lambda _seconds: None)
+    _hurry(monkeypatch)
 
 
 def test_await_initial_context_gives_up_after_its_deadline(
@@ -357,13 +362,11 @@ class _TemporaryRow:
 
 
 def _plug_in(monkeypatch: pytest.MonkeyPatch, row: _TemporaryRow) -> None:
-    clock = itertools.count(0.0, 10.0)
     monkeypatch.setattr(run_demo, "_psql", row.psql)
     monkeypatch.setattr(run_demo, "_request", row.request)
     monkeypatch.setattr(run_demo, "_update_source", lambda: "3")
     monkeypatch.setattr(run_demo, "_await_version", row.later_change)
-    monkeypatch.setattr(run_demo.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(run_demo.time, "sleep", lambda _seconds: None)
+    _hurry(monkeypatch)
 
 
 def test_the_delete_check_inserts_the_same_row_twice_and_leaves_none(
@@ -445,12 +448,10 @@ class _Stack:
 
 
 def _plug_in_stack(monkeypatch: pytest.MonkeyPatch, stack: _Stack) -> None:
-    clock = itertools.count(0.0, 10.0)
     monkeypatch.setattr(run_demo, "_compose", stack.compose)
     monkeypatch.setattr(run_demo, "_update_source", stack.change)
     monkeypatch.setattr(run_demo, "_await_version", stack.await_change)
-    monkeypatch.setattr(run_demo.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(run_demo.time, "sleep", lambda _seconds: None)
+    _hurry(monkeypatch)
 
 
 def test_the_restart_check_waits_until_debezium_has_given_up(

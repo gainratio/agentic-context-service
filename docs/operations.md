@@ -20,7 +20,8 @@ down --volumes` yourself; this destructive action is deliberately not hidden in 
 - API liveness: `curl --fail http://localhost:8080/health/live`
 - API readiness: `curl --fail http://localhost:8080/health/ready`
 - OpenSearch: `curl --fail http://localhost:9200/_cluster/health`
-- Debezium: `curl --fail http://localhost:8083/connectors/agentic-context-retail/status`
+- Debezium: `curl --fail http://localhost:8083/connectors/agentic-context-retail/status`. No
+  `state` in the answer may be `FAILED`.
 - OPA: `curl --fail http://localhost:8181/health`
 - Prometheus: <http://localhost:9090>
 - Traces in v1: `docker compose -f deploy/compose/docker-compose.yml logs otel-collector`

@@ -53,6 +53,10 @@ WHERE sku = 'NORTHSTAR-TEMPORARY';
 DELETE_TEMPORARY_RULE = "DELETE FROM pricing_rules WHERE sku = 'NORTHSTAR-TEMPORARY';"
 MEMORY_TEXT = "Prefer margin deltas as percentages."
 MEMORY_TTL = timedelta(days=1)
+# How long the demo waits before it fails. The first answer takes longest: the API loads its model.
+PATIENCE_SECONDS = 60
+# Debezium needs about 30 seconds to give up, and is started again within another 30.
+RESTART_PATIENCE_SECONDS = 120
 HEADERS = {
     "Authorization": "Bearer demo-retail-token",
     "Content-Type": "application/json",
@@ -68,12 +72,13 @@ HEADERS = {
 }
 
 
-def _wait_for[T](attempt: Callable[[], T | None], failure: str, seconds: float = 60) -> T:
+def _wait_for[T](
+    attempt: Callable[[], T | None], failure: str, seconds: int = PATIENCE_SECONDS
+) -> T:
     """Try once a second until the answer is not empty, false, or None."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        answer = attempt()
-        if answer:
+        if answer := attempt():
             return answer
         time.sleep(1)
     raise TimeoutError(f"{failure} within {seconds} seconds")
@@ -188,11 +193,11 @@ def _verify_database_restart() -> None:
         _wait_for(
             lambda: "(unhealthy)" in _compose("ps", "debezium"),
             "PostgreSQL was killed, and Docker did not call Debezium unhealthy",
-            seconds=120,
+            RESTART_PATIENCE_SECONDS,
         )
     finally:
         _compose("up", "--detach", "--wait", "postgres")
-    _await_version(_update_source(), seconds=120)
+    _await_version(_update_source(), RESTART_PATIENCE_SECONDS)
 
 
 def _await_temporary_rule(texts: list[str]) -> None:
@@ -211,7 +216,7 @@ def _texts(response: dict[str, object]) -> list[object]:
     return [result["text"] for result in results]
 
 
-def _await_version(version: str, seconds: float = 60) -> dict[str, object]:
+def _await_version(version: str, seconds: int = PATIENCE_SECONDS) -> dict[str, object]:
     def attempt() -> dict[str, object] | None:
         response = _request("/v1/context:retrieve", _retrieval())
         return response if _has_citation(response, TARGET_RECORD_ID, version) else None
@@ -378,7 +383,7 @@ def _await_memory(memory_id: str) -> dict[str, object]:
         response = _request("/v1/memories:search", question)
         return response if _has_memory(response, memory_id) else None
 
-    return _wait_for(attempt, f"created memory {memory_id} was not searchable", seconds=30)
+    return _wait_for(attempt, f"created memory {memory_id} was not searchable")
 
 
 def _has_memory(response: dict[str, object], memory_id: str) -> bool:
