@@ -182,8 +182,7 @@ class OpenSearchContextStore:
         with span("opensearch.index", {"context.family": "institutional"}):
             await self._canonical_write(
                 document=document,
-                tenant_id=tenant_id,
-                chunk_id=chunk_id,
+                document_id=self._id(tenant_id, chunk_id),
                 source_version=source_version,
                 refresh=refresh,
             )
@@ -194,13 +193,13 @@ class OpenSearchContextStore:
         *,
         refresh: Refresh = False,
     ) -> None:
-        """Replace a projection with a redacted canonical tombstone."""
+        """Replace a projection with a redacted canonical tombstone, which also wins a tie."""
         self._validate_identity(request.tenant_id, request.chunk_id, request.source_version)
         await self._canonical_write(
             document=request.document,
-            tenant_id=request.tenant_id,
-            chunk_id=request.chunk_id,
+            document_id=self._id(request.tenant_id, request.chunk_id),
             source_version=request.source_version,
+            version_type="external_gte",
             refresh=refresh,
         )
 
@@ -208,12 +207,11 @@ class OpenSearchContextStore:
         self,
         *,
         document: dict[str, Any],
-        tenant_id: str,
-        chunk_id: str,
+        document_id: str,
         source_version: int,
+        version_type: Literal["external", "external_gte"] = "external",
         refresh: Refresh,
     ) -> None:
-        document_id = self._id(tenant_id, chunk_id)
         try:
             await self._client.index(
                 index=self._institutional.write_alias,
@@ -221,7 +219,7 @@ class OpenSearchContextStore:
                 body=document,
                 require_alias=True,
                 version=source_version,
-                version_type="external",
+                version_type=version_type,
                 refresh=refresh,
             )
         except RequestError as error:
@@ -239,7 +237,7 @@ class OpenSearchContextStore:
         """Ignore a late or repeated change, but refuse one that contradicts what is stored."""
         current = await self._client.get(index=self._institutional.read_alias, id=document_id)
         arrived_late = current["_version"] > source_version
-        if not arrived_late and not _same_content(current["_source"], document):
+        if not arrived_late and _comparable(current["_source"]) != _comparable(document):
             raise RejectedDocumentError("equal external version has divergent canonical content")
 
     async def tombstone(
@@ -755,9 +753,14 @@ def _blames_document(error: RequestError) -> bool:
     return False
 
 
-def _same_content(stored: dict[str, Any], document: dict[str, Any]) -> bool:
-    """Compare all but the vector, which OpenSearch rounds to 32-bit numbers when it stores it."""
-    return stored | {"content_vector": None} == document | {"content_vector": None}
+def _comparable(document: dict[str, Any]) -> dict[str, Any]:
+    """Leave out what may differ when the same change comes twice.
+
+    OpenSearch rounds a vector to 32-bit numbers when it stores it, and Debezium gives a change a
+    new time when it sends it again after a restart.
+    """
+    validity = document["validity"] | {"indexed_at": None}
+    return document | {"content_vector": None, "validity": validity}
 
 
 def is_permitted(source: dict[str, Any], request: SearchRequest) -> bool:

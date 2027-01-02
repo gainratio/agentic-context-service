@@ -6,11 +6,13 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
+from agentic_context_service.adapters.kafka import UnusableMessageError
 from agentic_context_service.config import Settings
-from agentic_context_service.indexer import CdcNormalizer
+from agentic_context_service.indexer import CdcNormalizer, IndexerProcessor
 
 ROOT = Path(__file__).parents[2]
 ARCHITECTURE = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
@@ -34,7 +36,7 @@ ROW: dict[str, Any] = {
 
 
 def _event(row: dict[str, Any]) -> dict[str, Any]:
-    source = {"name": "catalog", "connector": "postgresql", "table": "faq", "lsn": 1}
+    source = {"name": "catalog", "connector": "postgresql", "table": "faq", "lsn": 1, "ts_ms": 1}
     return {"op": "c", "ts_ms": 1, "after": row, "source": source}
 
 
@@ -56,10 +58,23 @@ def test_the_indexer_refuses_a_row_without_a_listed_column(column: str) -> None:
         CdcNormalizer(tenant_id="demo-retail").parse(_event(row))
 
 
-def test_the_indexer_refuses_an_empty_list_of_jobs_as_the_guide_warns() -> None:
-    assert "An empty list is refused" in GUIDE
-    with pytest.raises(ValueError, match="allowed_purposes"):
-        CdcNormalizer(tenant_id="demo-retail").parse(_event({**ROW, "allowed_purposes": []}))
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault", [{"allowed_purposes": []}, {"content": "x" * 128_001}], ids=["no jobs", "too long"]
+)
+async def test_a_refused_record_leaves_search_as_the_guide_says(fault: dict[str, Any]) -> None:
+    assert (
+        "is refused. That happens if you leave the list empty, if `content` has more than 128,000 "
+        "characters, which no answer can hold, or if PostgreSQL doesn't send a long text (see "
+        "step 2). The record then leaves search until you correct the row"
+    ) in " ".join(GUIDE.split())
+    store = AsyncMock()
+    indexer = IndexerProcessor(store=store, normalizer=CdcNormalizer(tenant_id="demo-retail"))
+
+    with pytest.raises(UnusableMessageError, match=next(iter(fault))):
+        await indexer.process(_event(ROW | fault))
+
+    store.tombstone_canonical.assert_awaited_once()
 
 
 def test_the_sql_creates_exactly_the_listed_columns() -> None:
@@ -67,6 +82,13 @@ def test_the_sql_creates_exactly_the_listed_columns() -> None:
     assert table is not None
     created = re.findall(r"(\w+) (?:TEXT|BIGINT|TIMESTAMPTZ)", table.group(1))
     assert tuple(created) == COLUMNS
+
+
+def test_the_guides_table_is_copied_as_whole_rows_without_another_setting() -> None:
+    connector = json.loads((ROOT / "connectors/postgres-debezium/connector.json").read_text())
+    assert "add `,public.faq` to the end of `table.include.list`" in " ".join(GUIDE.split())
+    assert "table.include.list" in connector
+    assert connector["replica.identity.autoset.values"] == ".*:FULL"
 
 
 def test_the_listed_sensitivity_levels_are_the_ones_the_rules_know() -> None:

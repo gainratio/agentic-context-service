@@ -45,8 +45,28 @@ _MAX_DISCOUNT_PERCENT = 100
 _MAX_SHOWCASE_ID = 200
 _PIPELINE_VERSION = "retail-pricing.v1"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_COLUMNS = frozenset(
+    {
+        "sku",
+        "brand",
+        "market",
+        "title",
+        "content",
+        "classification",
+        "allowed_purposes",
+        "source_version",
+        "updated_at",
+    }
+)
 # How many rows' vectors to keep, for changes that leave the text alone. They take about 25 MB.
 _MAX_VECTORS = 2_000
+# What Debezium writes in place of a long value that PostgreSQL did not send.
+_NOT_SENT = "__debezium_unavailable_value"
+# No answer can hold a longer text: at most 32,000 tokens, of four characters each. Debezium cuts a
+# text one character later, because a row of more than 1 MB doesn't fit into a Kafka message.
+_MAX_TEXT = 128_000
+# What an event that can't be read raises, whichever of its fields is wrong.
+_UNREADABLE = (KeyError, TypeError, ValueError, OverflowError, RecursionError)
 
 
 class IndexerStore(Protocol):
@@ -82,7 +102,8 @@ class NormalizedSource:
     record_id: str
     source_version: int
     ordering_version: int
-    occurred_at: str
+    changed_at: str  # In the database.
+    read_at: str  # By Debezium, which may have been away.
 
 
 class CdcNormalizer:
@@ -94,20 +115,32 @@ class CdcNormalizer:
         self._tenant_id = tenant_id
 
     def parse(self, event: Mapping[str, Any]) -> NormalizedSource:
-        operation = self._operation(event)
-        row = self._row(event, operation)
-        source = self._source(event)
-        ordering_version = self._ordering_version(source, row, operation)
+        """Read a change, or only the row's key when the row was deleted."""
+        if event.get("op") == "d":
+            return self.parse_key(event)
+        row = self._row(event)
+        self._validate_row(row)
+        _require_long_values(row, self._source(event))
+        version = int(row["source_version"])
+        return replace(
+            self.parse_key(event), operation="UPSERT", record=row, source_version=version
+        )
+
+    def parse_key(self, event: Mapping[str, Any]) -> NormalizedSource:
+        """Read only which row an event is about, and its place in the order, as for a delete."""
+        row, source = self._row(event), self._source(event)
+        ordering_version = self._ordering_version(source, row, event["op"])
         return NormalizedSource(
-            operation="DELETE" if operation == "d" else "UPSERT",
-            record=row,
+            operation="DELETE",
+            record={"sku": row["sku"]},
             source=self._source_name(source),
             resource=str(source["table"]),
             record_id=str(row["sku"]),
             # A deleted row has no version of its own, so its WAL position stands in.
-            source_version=int(row.get("source_version", ordering_version)),
+            source_version=ordering_version,
             ordering_version=ordering_version,
-            occurred_at=_occurred_at(event),
+            changed_at=_time(source),
+            read_at=_time(event),
         )
 
     @staticmethod
@@ -117,21 +150,11 @@ class CdcNormalizer:
             raise ValueError("unsupported Debezium operation")
         return operation
 
-    def _row(self, event: Mapping[str, Any], operation: str) -> dict[str, Any]:
-        """Return the row as it is now, or only the key of a deleted one.
-
-        Unless the table has REPLICA IDENTITY FULL, every other column of a deleted row is a blank
-        that Debezium filled in.
-        """
-        row_key = "before" if operation == "d" else "after"
-        row = event.get(row_key)
-        if not isinstance(row, dict):
-            raise ValueError(f"Debezium {row_key} row is required")
-        if row.get("sku") in (None, ""):
-            raise ValueError("Debezium row sku is required")
-        if operation == "d":
-            return {"sku": row["sku"]}
-        self._validate_row(row)
+    def _row(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        """Return the row as it is now. Of a deleted one, only the key is sure to be there."""
+        row = event.get("before" if self._operation(event) == "d" else "after")
+        if not isinstance(row, dict) or row.get("sku") in (None, ""):
+            raise ValueError("Debezium named no row: sku must be the table's primary key")
         return row
 
     @staticmethod
@@ -151,22 +174,13 @@ class CdcNormalizer:
 
     @staticmethod
     def _validate_row(row: Mapping[str, Any]) -> None:
-        required = {
-            "sku",
-            "brand",
-            "market",
-            "title",
-            "content",
-            "classification",
-            "allowed_purposes",
-            "source_version",
-            "updated_at",
-        }
-        missing = sorted(required - row.keys())
+        missing = sorted(_COLUMNS - row.keys())
         if missing:
             raise ValueError(f"Debezium row missing fields: {', '.join(missing)}")
         if not isinstance(row["allowed_purposes"], list) or not row["allowed_purposes"]:
             raise ValueError("allowed_purposes must be a non-empty array")
+        if _length(str(row["content"])) > _MAX_TEXT:
+            raise ValueError(f"content must have at most {_MAX_TEXT:,} characters")
 
     @staticmethod
     def _ordering_version(source: Mapping[str, Any], row: Mapping[str, Any], operation: str) -> int:
@@ -200,13 +214,32 @@ class IndexerProcessor:
         self._vectors: dict[str, tuple[str, tuple[float, ...]]] = {}
 
     async def process(self, event: Mapping[str, Any]) -> ShowcaseCdcBundle | None:
-        """Store one change, or raise UnusableMessageError if the event can never be stored."""
+        """Store one change. If that can never work, take its row out of search and raise."""
+        try:
+            return await self._apply(event)
+        except (UnusableMessageError, RejectedDocumentError):
+            await self._withhold(event)
+            raise
+
+    async def _withhold(self, event: Mapping[str, Any]) -> None:
+        """Hide a row, because the version in search may allow what the new one forbids."""
+        try:
+            change = self._normalizer.parse_key(event)
+            # The marker goes just before the change, so that the corrected change still fits.
+            marker = replace(change, ordering_version=change.ordering_version - 1)
+            document = self._document(marker)
+        except _UNREADABLE:
+            return  # The event doesn't say which row it is about.
+        with suppress(RejectedDocumentError):
+            await self._process_delete(marker, document)
+
+    async def _apply(self, event: Mapping[str, Any]) -> ShowcaseCdcBundle | None:
         try:
             # No I/O in here, so whatever fails is the fault of the event itself.
             source = self._normalizer.parse(event)
             document = self._document(source)
             showcase = _showcase_bundle(source, document["document_id"])
-        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
+        except _UNREADABLE as error:
             raise UnusableMessageError(f"unusable Debezium event: {error!r}") from error
         if source.operation == "DELETE":
             await self._process_delete(source, document)
@@ -289,7 +322,7 @@ class IndexerProcessor:
             "relationships": [],
             "validity": {
                 "source_updated_at": str(row["updated_at"]),
-                "indexed_at": source.occurred_at,
+                "indexed_at": source.read_at,
                 "valid_from": str(row["updated_at"]),
                 "valid_to": None,
                 "is_deleted": False,
@@ -330,7 +363,7 @@ async def process_record(
     message is read again.
     """
     try:
-        event = decode_json_object(message.value)
+        event = _event(message)
         showcase = await processor.process(event) if event is not None else None
     except (UnusableMessageError, RejectedDocumentError) as error:
         await dlq.publish(message, str(error)[:_MAX_DLQ_REASON])
@@ -341,20 +374,48 @@ async def process_record(
     await consumer.commit()
 
 
+def _event(message: KafkaMessage) -> dict[str, Any] | None:
+    """Return the change in a message, or None for the empty one that follows a delete.
+
+    The connector sends a row only as it is now, so a deleted one is named by the message's key.
+    """
+    event = decode_json_object(message.value)
+    if event is None or event.get("op") != "d" or event.get("before"):
+        return event
+    return event | {"before": decode_json_object(message.key)}
+
+
+def _require_long_values(row: Mapping[str, Any], source: Mapping[str, Any]) -> None:
+    """Refuse a row with a stand-in where PostgreSQL left a long value out."""
+    left_out = sorted(name for name in _COLUMNS if row[name] in (_NOT_SENT, [_NOT_SENT]))
+    if left_out:
+        raise ValueError(
+            f"PostgreSQL did not send {', '.join(left_out)}, a long value that has not changed. "
+            f"Run ALTER TABLE {source['schema']}.{source['table']} REPLICA IDENTITY FULL; "
+            "and then change the row again"
+        )
+
+
+def _length(text: str) -> int:
+    """Count characters as Debezium does: an emoji is two, and the last one may be cut in half."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
 def _delete_marker(source: NormalizedSource) -> dict[str, Any]:
     """Say when a record was deleted. Nothing it said is kept."""
     return {
         "validity": {
-            "indexed_at": source.occurred_at,
-            "valid_to": source.occurred_at,
+            "indexed_at": source.read_at,
+            "valid_to": source.changed_at,
             "is_deleted": True,
         },
         "lineage": {"event_id": _event_id(source), "pipeline_version": _PIPELINE_VERSION},
     }
 
 
-def _occurred_at(event: Mapping[str, Any]) -> str:
-    timestamp = event.get("ts_ms")
+def _time(stamped: Mapping[str, Any]) -> str:
+    """Return the time of an event, or of the change in the database that it is about."""
+    timestamp = stamped.get("ts_ms")
     if not isinstance(timestamp, int):
         raise ValueError("Debezium ts_ms is required")
     return (_EPOCH + timedelta(milliseconds=timestamp)).isoformat()
@@ -427,7 +488,7 @@ def _showcase_bundle(source: NormalizedSource, document_id: str) -> ShowcaseCdcB
     correlation_id = source.record.get("showcase_correlation_id")
     if run_id is None and correlation_id is None:
         return None
-    occurred_at = datetime.fromisoformat(source.occurred_at)
+    occurred_at = datetime.fromisoformat(source.read_at)
     return ShowcaseCdcBundle(
         run_id=_showcase_id(run_id, "showcase_run_id"),
         correlation_id=_showcase_id(correlation_id, "showcase_correlation_id"),

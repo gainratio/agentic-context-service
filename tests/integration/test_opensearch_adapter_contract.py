@@ -151,7 +151,8 @@ async def test_equal_canonical_replay_is_acknowledged_but_divergence_is_rejected
 
 
 def _document(**fields: object) -> dict[str, Any]:
-    return {"tenant_id": "tenant-a", "document_id": "doc-1", "chunk_id": "chunk-1"} | fields
+    names = {"tenant_id": "tenant-a", "document_id": "doc-1", "chunk_id": "chunk-1"}
+    return names | {"validity": {"is_deleted": False}} | fields
 
 
 def _already_stored(client: Any, version: int, document: dict[str, Any]) -> OpenSearchContextStore:
@@ -172,6 +173,22 @@ async def test_a_replay_is_recognised_although_the_index_rounds_its_vector(clien
     store = _already_stored(client, 7, _document(content_vector=[0.10000000149011612]))
 
     await store.index_canonical(_document(content_vector=[0.1]), 7)
+
+
+@pytest.mark.asyncio
+async def test_only_the_time_it_was_sent_may_differ_when_a_change_is_sent_again(
+    client: Any,
+) -> None:
+    validity = {"valid_from": "2027-01-01T03:00:00Z", "indexed_at": "2027-01-01T03:00:01Z"}
+    sent_later = validity | {"indexed_at": "2027-01-01T03:00:31Z"}
+    store = _already_stored(client, 7, _document(validity=validity))
+
+    await store.index_canonical(_document(validity=sent_later), 7)
+
+    with pytest.raises(RejectedDocumentError, match="divergent"):
+        await store.index_canonical(
+            _document(validity=sent_later | {"valid_from": "2027-01-01T04:00:00Z"}), 7
+        )
 
 
 def _refusal(error_type: str, reason: str, cause: str = "") -> RequestError:

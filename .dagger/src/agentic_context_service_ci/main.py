@@ -38,10 +38,16 @@ DOCKER_IMAGE: Final = (
     "docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c"
 )
 # `dind` is the image's own wrapper that lets a Docker daemon run inside a container.
+# The loop is there because Docker Hub now and then answers "502 Bad Gateway" for one image.
+# Only the download is tried again: a stack that doesn't start must fail this check.
 FULL_STACK: Final = """
 dind dockerd --log-level warn &
 timeout 60 sh -c 'until docker info > /dev/null 2>&1; do sleep 1; done'
 trap 'docker compose -f deploy/compose/docker-compose.yml logs --tail 20' EXIT
+for _ in 1 2 3; do
+  docker compose -f deploy/compose/docker-compose.yml pull --quiet --ignore-buildable && break
+  sleep 10
+done
 uv run poe up
 uv run poe seed
 uv run poe stack-demo

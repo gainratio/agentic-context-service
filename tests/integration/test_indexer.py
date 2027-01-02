@@ -22,6 +22,7 @@ from agentic_context_service.adapters.opensearch import (
     OpenSearchContextStore,
     RejectedDocumentError,
 )
+from agentic_context_service.api.models import RetrievalOptions
 from agentic_context_service.indexer import (
     CdcNormalizer,
     IndexerProcessor,
@@ -36,13 +37,16 @@ ReadTopic = Callable[[str], list[RecordedMessage]]
 RECORDED_TOPICS = (
     "pricing_rules-default",
     "pricing_rules-full",
+    "pricing_rules-shipped",
     "fulfillment_rules-default",
     "fulfillment_rules-full",
+    "fulfillment_rules-shipped",
 )
 # Stand-ins for whatever a broken or hostile producer could put in any one field.
 # Read as a time in milliseconds, 10**14 is valid and far in the future.
 ODD_NUMBERS = (-1, 0, 10**14, 10**20, 10**30, float("inf"))
 ODD_VALUES: tuple[object, ...] = (None, "", " ", "x", "\ud800", True, *ODD_NUMBERS, [], [None], {})
+LARGEST_KAFKA_MESSAGE = 1_048_576
 
 
 def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
@@ -65,10 +69,20 @@ def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
     return {
         "before": row if operation == "d" else None,
         "after": None if operation == "d" else row,
-        "source": {"connector": "postgresql", "table": "pricing_rules", "lsn": lsn},
+        "source": {
+            "connector": "postgresql",
+            "table": "pricing_rules",
+            "lsn": lsn,
+            "ts_ms": 1_789_819_199_000,
+        },
         "op": operation,
         "ts_ms": 1_789_819_200_000,
     }
+
+
+def _cut_by_debezium(text: str) -> str:
+    """Cut a text as the connectors ask for. Debezium counts an emoji as two, and can halve one."""
+    return text.encode("utf-16-le")[: 2 * 128_001].decode("utf-16-le", "surrogatepass")
 
 
 def _message(event: object) -> RecordedMessage:
@@ -333,10 +347,12 @@ async def test_every_recorded_message_around_a_delete_is_applied_and_checkpointe
 async def test_a_delete_marker_names_the_record_and_keeps_nothing_it_said(
     name: str, recorded_topic: ReadTopic
 ) -> None:
-    delete = json.loads(recorded_topic(name)[2].value or b"")
-    store = AsyncMock()
+    message, store = recorded_topic(name)[2], AsyncMock()
+    delete = json.loads(message.value or b"")
 
-    await _processor(store).process(delete)
+    await process_record(
+        message, processor=_processor(store), consumer=AsyncMock(), dlq=AsyncMock()
+    )
 
     request = store.tombstone_canonical.await_args.args[0]
     assert request.source_version == delete["source"]["lsn"]
@@ -353,7 +369,7 @@ async def test_a_delete_marker_names_the_record_and_keeps_nothing_it_said(
     assert request.document["source"]["record_id"] == "BOOT-1"
     assert request.document["source"]["resource"] == delete["source"]["table"]
     assert request.document["validity"]["is_deleted"] is True
-    deleted_at = datetime.fromtimestamp(delete["ts_ms"] / 1_000, UTC)
+    deleted_at = datetime.fromtimestamp(delete["source"]["ts_ms"] / 1_000, UTC)
     assert request.document["validity"]["valid_to"] == deleted_at.isoformat()
     kept = json.dumps(request.document)
     assert not [text for text in ("Boots", "Rule for", "EXAMPLE") if text in kept]
@@ -418,8 +434,8 @@ async def test_the_worker_knows_the_vectors_of_the_last_2000_rows_and_no_more() 
         (b"not json", "not a JSON object"),
         (b"[]", "not a JSON object"),
         (b"{}", "unsupported Debezium operation"),
-        (b'{"op":"d"}', "before row is required"),
-        (b'{"op":"d","before":{"sku":""},"source":{}}', "sku is required"),
+        (b'{"op":"u"}', "sku must be the table's primary key"),
+        (b'{"op":"d","before":{"sku":""},"source":{}}', "sku must be the table's primary key"),
         (b'{"op":"c","after":{"sku":"BOOT-1"},"source":{}}', "missing fields: allowed_purposes"),
     ],
 )
@@ -433,6 +449,31 @@ async def test_a_message_that_can_never_be_applied_is_set_aside_with_the_reason(
 
     set_aside, why = dlq.publish.await_args.args
     assert set_aside is message
+    assert reason in why
+    consumer.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "reason"),
+    [
+        (None, "sku must be the table's primary key"),
+        (b'{"id":7}', "sku must be the table's primary key"),
+        (b'{"sku":null}', "sku must be the table's primary key"),
+        (b"not json", "not a JSON object"),
+    ],
+)
+async def test_a_delete_that_does_not_name_its_row_is_set_aside(
+    key: bytes | None, reason: str, recorded_topic: ReadTopic
+) -> None:
+    delete = replace(recorded_topic("pricing_rules-shipped")[2], key=key)
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+
+    await process_record(delete, processor=_processor(store), consumer=consumer, dlq=dlq)
+
+    store.tombstone_canonical.assert_not_awaited()
+    set_aside, why = dlq.publish.await_args.args
+    assert set_aside is delete
     assert reason in why
     consumer.commit.assert_awaited_once()
 
@@ -453,7 +494,7 @@ async def test_a_row_nested_too_deeply_to_read_is_set_aside() -> None:
 def _damaged(event: dict[str, Any]) -> Iterator[bytes]:
     """Yield the event with one field at a time missing, then holding each odd value."""
     for part in ("source", "before", "after", None):
-        fields = event if part is None else event[part] or {}
+        fields = event if part is None else event.get(part) or {}
         for name in fields:
             others = {key: value for key, value in fields.items() if key != name}
             for damage in (others, *(others | {name: odd} for odd in ODD_VALUES)):
@@ -551,6 +592,148 @@ async def test_a_document_the_index_refuses_is_set_aside_with_the_reason(
 
     dlq.publish.assert_awaited_once_with(message, "failed to parse field [title]")
     consumer.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_change_without_its_long_text_is_set_aside_with_the_way_to_repair_it(
+    recorded_topic: ReadTopic,
+) -> None:
+    _, change = recorded_topic("pricing_rules-long-default")
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+
+    await process_record(change, processor=_processor(store), consumer=consumer, dlq=dlq)
+
+    store.index_canonical.assert_not_awaited()
+    set_aside, why = dlq.publish.await_args.args
+    assert set_aside is change
+    assert "content" in why
+    assert "ALTER TABLE public.pricing_rules REPLICA IDENTITY FULL;" in why
+    consumer.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("column", "stand_in"),
+    [
+        ("title", "__debezium_unavailable_value"),
+        ("allowed_purposes", ["__debezium_unavailable_value"]),
+    ],
+)
+async def test_a_stand_in_is_never_taken_for_the_value(
+    column: str, stand_in: object, recorded_topic: ReadTopic
+) -> None:
+    event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
+    event["after"][column] = stand_in
+
+    with pytest.raises(UnusableMessageError, match=f"did not send {column},"):
+        await _processor(AsyncMock()).process(event)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    ["x" * 1_100_000, "😀" * 600_000, "x" + "😀" * 600_000],
+    ids=["letters", "emoji", "half an emoji at the end"],
+)
+async def test_a_text_that_debezium_had_to_cut_is_never_taken_for_the_whole(
+    text: str, recorded_topic: ReadTopic
+) -> None:
+    event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
+    event["after"]["content"] = _cut_by_debezium(text)
+    assert len(json.dumps(event)) < LARGEST_KAFKA_MESSAGE
+
+    with pytest.raises(UnusableMessageError, match="content must have at most 128,000 characters"):
+        await _processor(AsyncMock()).process(event)
+
+
+@pytest.mark.asyncio
+async def test_a_text_is_used_as_long_as_an_answer_can_hold_it(recorded_topic: ReadTopic) -> None:
+    answer = RetrievalOptions.model_json_schema()["properties"]["max_context_tokens"]
+    event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
+    event["after"]["content"] = "x" * 4 * answer["maximum"]
+    store = AsyncMock()
+
+    await _processor(store).process(event)
+
+    stored, _ = store.index_canonical.await_args.args
+    assert stored["content"] == "x" * 128_000
+
+
+@pytest.mark.asyncio
+async def test_a_long_value_nobody_reads_may_be_missing(recorded_topic: ReadTopic) -> None:
+    event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
+    event["after"]["notes"] = "__debezium_unavailable_value"
+    store = AsyncMock()
+
+    await _processor(store).process(event)
+
+    store.index_canonical.assert_awaited_once()
+
+
+def _without_jobs(event: dict[str, Any]) -> None:
+    event["after"]["allowed_purposes"] = []
+
+
+def _without_a_title(event: dict[str, Any]) -> None:
+    del event["after"]["title"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", [_without_jobs, _without_a_title])
+async def test_a_row_leaves_search_when_its_newest_change_can_not_be_used(
+    damage: Callable[[dict[str, Any]], None], recorded_topic: ReadTopic
+) -> None:
+    insert, change = recorded_topic("pricing_rules-long-shipped")
+    event = json.loads(change.value or b"")
+    damage(event)
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+    processor = _processor(store)
+    await process_record(insert, processor=processor, consumer=consumer, dlq=dlq)
+
+    await process_record(
+        replace(change, value=json.dumps(event).encode()),
+        processor=processor,
+        consumer=consumer,
+        dlq=dlq,
+    )
+
+    stored, _ = store.index_canonical.await_args.args
+    marker = store.tombstone_canonical.await_args.args[0]
+    assert marker.chunk_id == stored["chunk_id"]
+    assert marker.document["validity"]["is_deleted"] is True
+    # It takes the place just before the change, so that the corrected change still fits.
+    assert marker.source_version == event["source"]["lsn"] - 1
+    dlq.publish.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_row_leaves_search_when_the_index_refuses_its_newest_change(
+    recorded_topic: ReadTopic,
+) -> None:
+    store, dlq = AsyncMock(), AsyncMock()
+    store.index_canonical.side_effect = RejectedDocumentError("failed to parse field [title]")
+    store.tombstone_canonical.side_effect = RejectedDocumentError("the key is too long as well")
+    _, change = recorded_topic("pricing_rules-long-shipped")
+
+    await process_record(change, processor=_processor(store), consumer=AsyncMock(), dlq=dlq)
+
+    store.tombstone_canonical.assert_awaited_once()
+    dlq.publish.assert_awaited_once_with(change, "failed to parse field [title]")
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_can_not_be_hidden_yet_is_left_to_be_read_again(
+    recorded_topic: ReadTopic,
+) -> None:
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+    store.tombstone_canonical.side_effect = TransportError(503, "no_shard_available", {})
+    _, change = recorded_topic("pricing_rules-long-default")
+
+    with pytest.raises(TransportError):
+        await process_record(change, processor=_processor(store), consumer=consumer, dlq=dlq)
+
+    consumer.commit.assert_not_awaited()
+    dlq.publish.assert_not_awaited()
 
 
 @pytest.mark.asyncio

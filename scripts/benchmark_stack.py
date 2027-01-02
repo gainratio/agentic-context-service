@@ -222,12 +222,18 @@ def _debezium_event(index: int, now: datetime) -> dict[str, Any]:
         "source_version": 1,
         "updated_at": now.isoformat(),
     }
+    time_ms = int(now.timestamp() * 1_000)
     return {
         "before": None,
         "after": row,
-        "source": {"connector": "postgresql", "table": "pricing_rules", "lsn": 1_000 + index},
+        "source": {
+            "connector": "postgresql",
+            "table": "pricing_rules",
+            "lsn": 1_000 + index,
+            "ts_ms": time_ms,
+        },
         "op": "c",
-        "ts_ms": int(now.timestamp() * 1_000),
+        "ts_ms": time_ms,
     }
 
 

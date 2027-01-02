@@ -25,8 +25,14 @@ def recorded_topic() -> Callable[[str], list[RecordedMessage]]:
 
     `<table>-<replica identity>` holds six messages: insert BOOT-1, insert SOCK-1, delete BOOT-1,
     the empty message that follows a delete, update SOCK-1, insert BOOT-1 again.
+    `<table>-shipped` holds the same six, sent with the connector files in this repository: always
+    the whole row as it is now, and of a deleted row only the message's key.
     `pricing_rules-deleted-during-snapshot` holds four: the first read of BOOT-1 and SOCK-1, then
     the delete of BOOT-1 made while that read was still running, and its empty message.
+    `pricing_rules-long-default` and `-long-shipped` hold two: insert LONG-1, which has a long text
+    and two jobs, then take the job `customer-support` off. The first has lost the text by then.
+    `pricing_rules-sent-twice` holds eight: insert SOCK-1, insert BOOT-1, delete BOOT-1 and its
+    empty message, and then the same four again, because Debezium was killed after it sent them.
     """
 
     def read(name: str) -> list[RecordedMessage]:

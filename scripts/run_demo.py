@@ -21,22 +21,39 @@ API = "http://localhost:8080"
 DEMO_SUBJECT = "demo-analyst"
 TARGET_RECORD_ID = "NORTHSTAR-104"
 TEMPORARY_RECORD_ID = "NORTHSTAR-TEMPORARY"
-# The time in the text makes every copy of the row different. A copy that an earlier run left
-# behind is overwritten.
+# The time in the text makes every copy of the row different. The random part makes it longer than
+# 2 KB, so PostgreSQL leaves it out of a change to another column, unless it is told to send whole
+# rows. A copy that an earlier run left behind is overwritten.
 WRITE_TEMPORARY_RULE = """
 INSERT INTO pricing_rules (
     sku, brand, market, title, content, max_discount_percent, classification, allowed_purposes,
     source_version, updated_at
 ) VALUES (
     'NORTHSTAR-TEMPORARY', 'NORTHSTAR', 'US', 'Temporary rule',
-    'This temporary rule was written at ' || now(), 20, 'internal', ARRAY['pricing-analysis'],
-    1, now()
+    'This temporary rule was written at ' || now() || ' with ' ||
+        (SELECT string_agg(md5(n::text), ' ') FROM generate_series(1, 100) AS n),
+    20, 'internal', ARRAY['pricing-analysis'], 1, now()
 )
 ON CONFLICT (sku) DO UPDATE SET
     content = EXCLUDED.content,
+    allowed_purposes = EXCLUDED.allowed_purposes,
     source_version = pricing_rules.source_version + 1,
     updated_at = now()
 RETURNING content;
+"""
+HIDE_TEMPORARY_RULE = """
+UPDATE pricing_rules SET allowed_purposes = ARRAY['customer-support']
+WHERE sku = 'NORTHSTAR-TEMPORARY';
+"""
+SHOW_TEMPORARY_RULE = """
+UPDATE pricing_rules SET allowed_purposes = ARRAY['pricing-analysis']
+WHERE sku = 'NORTHSTAR-TEMPORARY';
+"""
+# The new text doesn't fit into a Kafka message, 1 MB.
+OUTGROW_TEMPORARY_RULE = """
+UPDATE pricing_rules
+SET content = repeat('Too long. ', 150000), allowed_purposes = ARRAY['customer-support']
+WHERE sku = 'NORTHSTAR-TEMPORARY';
 """
 DELETE_TEMPORARY_RULE = "DELETE FROM pricing_rules WHERE sku = 'NORTHSTAR-TEMPORARY';"
 MEMORY_TEXT = "Prefer margin deltas as percentages."
@@ -151,6 +168,23 @@ def _update_source() -> str:
     return version
 
 
+def _verify_long_text() -> None:
+    """Take a job off a row with a long text, and give it back. The text must still be whole."""
+    text = _psql(WRITE_TEMPORARY_RULE)
+    _await_temporary_rule([text])
+    _psql(HIDE_TEMPORARY_RULE)
+    _await_temporary_rule([])
+    _psql(SHOW_TEMPORARY_RULE)
+    _await_temporary_rule([text])
+
+
+def _verify_outgrown_row() -> None:
+    """Take a job off a row that gets too large to send. Its old version must not stay."""
+    _await_temporary_rule([_psql(WRITE_TEMPORARY_RULE)])
+    _psql(OUTGROW_TEMPORARY_RULE)
+    _await_temporary_rule([])
+
+
 def _verify_delete() -> None:
     """Delete a row that search has found, then show that the changes after it still arrive."""
     for _ in range(2):  # The second round inserts the deleted row again.
@@ -167,7 +201,8 @@ def _await_temporary_rule(texts: list[str]) -> None:
         if _texts(response) == texts:
             return
         time.sleep(1)
-    raise TimeoutError(f"{TEMPORARY_RECORD_ID} did not return {texts} within 60 seconds")
+    expected = [f"{text[:60]}..." for text in texts]
+    raise TimeoutError(f"{TEMPORARY_RECORD_ID} did not return {expected} within 60 seconds")
 
 
 def _texts(response: dict[str, object]) -> list[object]:
@@ -401,6 +436,10 @@ def _run_showcase() -> None:
     print(f"2/8 Hybrid cited context: {json.dumps(first, sort_keys=True)}")
     print("3/8 Source change: updating PostgreSQL only")
     print(f"4/8 CDC visibility: {json.dumps(_await_version(_update_source()), sort_keys=True)}")
+    _verify_long_text()
+    print("4/8 Permissions: without the job the row was hidden; with it, its long text was whole")
+    _verify_outgrown_row()
+    print("4/8 Too large: a row that outgrew a Kafka message left search")
     _verify_delete()
     print("4/8 Deletes: the row left search; a later change and a re-insert still arrived")
     print(f"5/8 Authorization: restricted corpus {_deny_restricted()} before ranking")

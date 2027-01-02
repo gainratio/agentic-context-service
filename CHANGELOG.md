@@ -24,7 +24,9 @@ versioning.
   subjects, tenants, teams, and entitlements. The stock entry point resolves each token to its own
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
 - `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
-  does this twice, and checks each time that search follows.
+  does this twice, and checks each time that search follows. It also takes a job off a row with a long
+  text and gives it back, and checks that the text is still whole. Then it takes the job off while
+  the text grows to more than 1 MB, and checks that the row leaves search.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
   Docker setup, the policies, the code in `src`, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
@@ -35,6 +37,15 @@ versioning.
   arrived. The Kafka header `reason` says what is wrong with it, and `origin` says where it was
   (`topic/partition/offset`). Before, it was wrapped in a JSON object with `event` and `reason`. A
   message that is already as large as Kafka allows leaves only the two headers.
+- **A record leaves search when its newest change can't be used.** Before, the old version stayed,
+  although the new one may forbid what it allows. Once you correct the row, it is back.
+- **The connectors now change a setting of the tables they read.** They run
+  `ALTER TABLE … REPLICA IDENTITY FULL`, so that PostgreSQL sends the whole row with every change. If
+  other programs use your table all the time, run that command yourself first, at a quiet moment, as
+  [the guide](docs/ARCHITECTURE.md#use-your-own-data) says.
+- **A row whose `content` has more than 128,000 characters is refused.** It was in search before,
+  but no answer could hold it.
+- Debezium's messages no longer hold the row as it was before a change (`before`).
 - The indexer keeps the vectors of the last 2,000 rows it has seen. Before, it kept every one, so it
   needed more and more memory.
 - `packages/contracts/jsonschema/canonical-document.schema.json` now says what is kept of a deleted
@@ -62,21 +73,33 @@ versioning.
 
   If you deleted rows with an earlier version, they may still be in search, and the copying may
   have stopped. These commands repair both. The last one reads everything Kafka still holds (seven
-  days by default) once more. Press Ctrl-C when the rows are gone.
+  days by default) once more. Press Ctrl-C when the rows are gone. [Here is how to see how far it
+  is](docs/operations.md#failure-playbooks).
 
   ```sh
   make down
-  git pull
+  git pull --autostash
   make up
   docker compose -f deploy/compose/docker-compose.yml run --rm \
     -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
   ```
+- **A long text stays whole when another column of its row changes.** PostgreSQL leaves a text of more
+  than about 2 KB out of a change that doesn't touch it. Search then held
+  `__debezium_unavailable_value` in place of the text. [Here is how to find such records and get their
+  text back](docs/operations.md#failure-playbooks).
+- **A row that outgrows a Kafka message, 1 MB, no longer stays in search as it was.** Debezium
+  dropped such a change, and only its log said so. If the same change took a job off the row,
+  assistants with that job still found the old version. Now Debezium cuts a long text, and the row
+  leaves search. [One limit remains](docs/operations.md#failure-playbooks).
 - After you take a new version of the code, `make up` now builds and starts it. Before, it went on
   with the old one.
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
   The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down or full, or its
   index is closed, nothing is set aside: the same message is read again until it works, as before.
   A row that fails in an ingest pipeline you added yourself is set aside, though.
+- **Good changes are no longer set aside after a crash.** Debezium sends its last changes once more
+  when it or PostgreSQL was killed. The indexer took each for a contradiction and put it into
+  `context.dlq`: 72 of them in one test. Search stayed right.
 - A restored backup can be searched. `scripts/backup_restore.py` put back every document, but into an
   index with other field types than `connectors/opensearch/index-template.json`, so every question
   asked through the API found nothing.
@@ -92,13 +115,6 @@ versioning.
   exposed.
 - The real-OpenSearch test waits for cluster readiness without passing a string `timeout` that
   the async OpenSearch client treated as a numeric HTTP timeout.
-
-### Known problems
-
-- When you change a row with a long text (more than about 2 KB), but not the text itself, search
-  gets `__debezium_unavailable_value` in place of the text. PostgreSQL doesn't send a long value
-  that hasn't changed. Until this is fixed, run `ALTER TABLE <table> REPLICA IDENTITY FULL;` once,
-  and change the row again.
 
 ## [0.1.1] - 2026-12-23
 

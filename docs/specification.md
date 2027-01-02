@@ -126,7 +126,8 @@ payload or immutable payload reference, and trace ID.
 Processing validates the envelope, resolves a full record when needed, normalizes, classifies,
 chunks using a versioned strategy, embeds only changed content hashes, bulk-upserts deterministic
 IDs with external version ordering, and advances the checkpoint only after OpenSearch acknowledges
-the batch. Delivery is at least once. Poison events go to a reasoned, traceable DLQ.
+the batch. Delivery is at least once. Poison events go to a reasoned, traceable DLQ, and the record
+they are about leaves search, because its old version may allow what the new one forbids.
 
 Every connector supports initial snapshot, count/hash reconciliation, targeted replay, shadow
 index migration, and deletion/erasure verification. Freshness classes are F1 (p95 <= 60 seconds),

@@ -78,7 +78,7 @@ These steps add a table of help-desk answers, called `faq`, and an assistant tha
 
 | Column | What goes in it |
 | --- | --- |
-| `sku` | The record's own ID |
+| `sku` | The record's own ID, and the table's primary key |
 | `brand` | A word to filter by |
 | `market` | A country or region to filter by |
 | `title` | A short name for the record |
@@ -98,9 +98,25 @@ CREATE TABLE faq (
 SQL
 ```
 
-**2. Tell the service to copy it.** In `connectors/postgres-debezium/connector.json`, set
-`"table.include.list": "public.pricing_rules,public.faq"`. In `deploy/compose/docker-compose.yml`,
-add `,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`.
+**2. Tell the service to copy it.** In `deploy/compose/docker-compose.yml`, add
+`,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`. In
+`connectors/postgres-debezium/connector.json`, add `,public.faq` to the end of `table.include.list`.
+
+This changes a setting of your table. When the connector starts, it runs this command, unless
+somebody has done that already:
+
+```sql
+ALTER TABLE public.faq REPLICA IDENTITY FULL;
+```
+
+PostgreSQL then sends the whole row with every change. Otherwise it leaves out a long text that
+hasn't changed. The price is that it also writes the old row to its log.
+
+If other programs use the table all the time, run the command yourself first, at a quiet moment. It
+is quick, but it waits for every query that is still reading the table, and the other programs then
+wait behind it. If the connector's database user doesn't own the table, its owner has to run the
+command, and
+[one more](../connectors/postgres-debezium/README.md#if-the-connectors-user-doesnt-own-the-tables).
 
 **3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
 list under `corpora_by_purpose`. Records from your own tables are in the group called `source`. The
@@ -135,10 +151,22 @@ Customers can return boots within 45 days.
   from postgres://catalog/faq/FAQ-1 version 1
 ```
 
+The example takes back at most 8,000 characters of text: `max_context_tokens`, at four characters
+each. A record that doesn't fit is left out. If yours are longer, raise that number, up to 32000.
+
 When you change a row, the new version is in search within seconds. That includes
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
-it. Don't leave the list empty, though. An empty list is refused, and the old version stays in
-search. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
+it. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
+
+A change that can't be used is refused. That happens if you leave the list empty, if `content` has
+more than 128,000 characters, which no answer can hold, or if PostgreSQL doesn't send a long text
+(see step 2). The record then leaves search until you correct the row, because its old version may
+allow what the new one forbids. [This command](operations.md#failure-playbooks) shows which changes
+were refused, and why.
+
+One kind of change doesn't arrive at all. A row with several such long texts, or with a very long
+list, can be larger than 1 MB. Search then keeps its old version, and the old list of jobs.
+[Here is how to find such a row, and what to do with it](operations.md#failure-playbooks).
 
 When you delete a row, it leaves search within seconds. The index keeps only the row's ID, its table,
 and when it was deleted, so that an older change that arrives late can't bring the row back. Copies
