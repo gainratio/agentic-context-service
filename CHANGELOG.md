@@ -36,6 +36,13 @@ versioning.
   arrived. The Kafka header `reason` says what is wrong with it, and `origin` says where it was
   (`topic/partition/offset`). Before, it was wrapped in a JSON object with `event` and `reason`. A
   message that is already as large as Kafka allows leaves only the two headers.
+- **A record leaves search when its newest change can't be used.** Before, the old version stayed,
+  although the new one may forbid what it allows. Once you correct the row, it is back.
+- **The connectors now change a setting of the tables they read.** They run
+  `ALTER TABLE … REPLICA IDENTITY FULL`, so that PostgreSQL sends the whole row with every change. If
+  you added a table of your own, name it in `replica.identity.autoset.values` too, as
+  [the guide](docs/ARCHITECTURE.md#use-your-own-data) shows.
+- Debezium's messages no longer hold the row as it was before a change (`before`).
 - `packages/contracts/jsonschema/canonical-document.schema.json` now says what is kept of a deleted
   row: its key and when it was deleted, and none of its text.
 - The showcase workflow's check context is now `Showcase UI` (was `Chromium showcase proof`), so
@@ -67,6 +74,10 @@ versioning.
   docker compose -f deploy/compose/docker-compose.yml run --rm \
     -e ACS_KAFKA_GROUP_ID=reread-once indexer
   ```
+- **A long text stays whole when another column of its row changes.** PostgreSQL leaves a text of more
+  than about 2 KB out of a change that doesn't touch it. Search then held
+  `__debezium_unavailable_value` in place of the text. [Here is how to find such records and get their
+  text back](docs/operations.md#failure-playbooks).
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
   The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
   can't be written to, nothing is set aside: the same message is read again until it works, as

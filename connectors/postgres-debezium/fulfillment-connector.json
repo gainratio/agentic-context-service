@@ -19,8 +19,6 @@
     "tombstones.on.delete": "true",
     "heartbeat.interval.ms": "10000",
     "errors.tolerance": "all",
-    "errors.deadletterqueue.topic.name": "context.dlq",
-    "errors.deadletterqueue.context.headers.enable": "true",
     "key.converter": "org.apache.kafka.connect.json.JsonConverter",
     "key.converter.schemas.enable": "false",
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",

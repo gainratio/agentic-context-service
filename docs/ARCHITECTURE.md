@@ -78,7 +78,7 @@ These steps add a table of help-desk answers, called `faq`, and an assistant tha
 
 | Column | What goes in it |
 | --- | --- |
-| `sku` | The record's own ID |
+| `sku` | The record's own ID, and the table's primary key |
 | `brand` | A word to filter by |
 | `market` | A country or region to filter by |
 | `title` | A short name for the record |
@@ -145,6 +145,9 @@ days to return boots?" and it prints:
 Customers can return boots within 45 days.
   from postgres://catalog/faq/FAQ-1 version 1
 ```
+
+The example takes back at most 8,000 characters of text: `max_context_tokens`, at four characters
+each. A record that doesn't fit is left out. If yours are longer, raise that number, up to 32000.
 
 When you change a row, the new version is in search within seconds. That includes
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get

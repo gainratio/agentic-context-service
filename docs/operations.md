@@ -36,7 +36,30 @@ the write path is healthy.
 
 **DLQ:** the Kafka topic `context.dlq` keeps each message the indexer couldn't use, exactly as it
 arrived. The header `reason` says what is wrong with it, and `origin` says where it was
-(`topic/partition/offset`). Correct the row in the source database, and it is copied again.
+(`topic/partition/offset`). The record has left search, because its old version may allow what the
+refused one forbids. Correct the row in the source database, and it is copied again. This lists the
+row and the reason of each refused change. It knows no such topic until something has been refused:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml exec redpanda \
+  rpk topic consume context.dlq --offset :end --format '%k %h{%k: %v  }\n'
+```
+
+**A change that is not in `context.dlq` either:** Debezium can't send a row of more than 1 MB. It
+skips that change, and search keeps the version before it. Only its log says so:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml logs debezium | grep RecordTooLarge
+```
+
+**A text that reads `__debezium_unavailable_value`:** version 0.1.1 and earlier could put this in
+place of a long text when another column of its row changed. List the records that have it, then
+change each row once, for example with `UPDATE pricing_rules SET source_version = source_version + 1
+WHERE sku = '…'`. Its text comes back.
+
+```bash
+curl -s 'http://localhost:9200/context-institutional-read/_search?size=100&q=content:__debezium_unavailable_value&filter_path=hits.hits._source.source.uri'
+```
 
 **Replay:** to apply everything Kafka still holds (seven days by default) once more, run a second
 indexer under a group name that is new, and press Ctrl-C when it has caught up. A change that is
