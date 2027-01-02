@@ -167,7 +167,7 @@ def _await_temporary_rule(texts: list[str]) -> None:
         if _texts(response) == texts:
             return
         time.sleep(1)
-    raise TimeoutError(f"search did not settle on {texts} within 60 seconds")
+    raise TimeoutError(f"{TEMPORARY_RECORD_ID} did not return {texts} within 60 seconds")
 
 
 def _texts(response: dict[str, object]) -> list[object]:

@@ -63,8 +63,8 @@ product.
   import.
 - It has no single sign-on. Each assistant gets a fixed secret token, or you
   [plug in your own login](docs/ARCHITECTURE.md#security-and-trust-model).
-- It searches its own copy of your data. New and changed rows show up there a moment later. Don't
-  delete rows yet: a deleted row stays in that copy, and copying stops. A fix is on the way.
+- It searches its own copy of your data. When you add, change, or delete a row, that copy follows a
+  moment later.
 - The Docker setup is for trying it on a laptop, not for production.
 - It sends nothing outside your machines
   [by default](docs/ARCHITECTURE.md#what-leaves-your-machines). But if your assistant runs on an AI
