@@ -100,19 +100,22 @@ SQL
 
 **2. Tell the service to copy it.** In `deploy/compose/docker-compose.yml`, add
 `,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`. In
-`connectors/postgres-debezium/connector.json`, change these two lines:
+`connectors/postgres-debezium/connector.json`, add `,public.faq` to the end of `table.include.list`.
 
-```json
-"table.include.list": "public.pricing_rules,public.faq",
-"replica.identity.autoset.values": "public.pricing_rules:FULL,public.faq:FULL",
+This changes a setting of your table. When the connector starts, it runs this command, unless
+somebody has done that already:
+
+```sql
+ALTER TABLE public.faq REPLICA IDENTITY FULL;
 ```
 
-The second line changes your database. When the connector starts, it runs
-`ALTER TABLE public.faq REPLICA IDENTITY FULL` once, and the same for the other table. PostgreSQL
-then sends the whole row with every change. Otherwise it leaves out a long text that hasn't changed.
-The price is that it also writes the old row to its log. The command needs the table to itself for a
-moment: if a long query is reading it, other programs have to wait until that query ends. If the
-connector's database user doesn't own the table, the owner has to run that command once, and
+PostgreSQL then sends the whole row with every change. Otherwise it leaves out a long text that
+hasn't changed. The price is that it also writes the old row to its log.
+
+If other programs use the table all the time, run the command yourself first, at a quiet moment. It
+is quick, but it waits for every query that is still reading the table, and the other programs then
+wait behind it. If the connector's database user doesn't own the table, its owner has to run the
+command, and
 [one more](../connectors/postgres-debezium/README.md#if-the-connectors-user-doesnt-own-the-tables).
 
 **3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
@@ -155,10 +158,15 @@ When you change a row, the new version is in search within seconds. That include
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
 it. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
 
-A change that can't be used is refused. That happens if you leave the list empty, or if PostgreSQL
-doesn't send a long text (see step 2). The record then leaves search until you correct the row,
-because its old version may allow what the new one forbids.
-[This command](operations.md#failure-playbooks) shows which changes were refused, and why.
+A change that can't be used is refused. That happens if you leave the list empty, if `content` has
+more than 128,000 characters, which no answer can hold, or if PostgreSQL doesn't send a long text
+(see step 2). The record then leaves search until you correct the row, because its old version may
+allow what the new one forbids. [This command](operations.md#failure-playbooks) shows which changes
+were refused, and why.
+
+One kind of change doesn't arrive at all. A row with several such long texts, or with a very long
+list, can be larger than 1 MB. Search then keeps its old version, and the old list of jobs.
+[Here is how to find such a row, and what to do with it](operations.md#failure-playbooks).
 
 When you delete a row, it leaves search within seconds. The index keeps only the row's ID, its table,
 and when it was deleted, so that an older change that arrives late can't bring the row back. Copies

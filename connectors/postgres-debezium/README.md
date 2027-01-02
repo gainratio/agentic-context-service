@@ -8,11 +8,16 @@ events.
 Each message holds the whole row as it is now, and only that:
 
 - `replica.identity.autoset.values` makes Debezium run `ALTER TABLE … REPLICA IDENTITY FULL` on the
-  tables it reads. Otherwise PostgreSQL leaves out a long text that hasn't changed.
-- `transforms.sendEachRowOnce` drops the old row that comes with it, so that a row can be almost as
-  large as a Kafka message, 1 MB. A deleted row is named by the message's key.
+  tables it reads, and on no others. Otherwise PostgreSQL leaves out a long text that hasn't
+  changed.
+- `transforms.sendEachRowOnce` drops the old row that comes with it. A deleted row is named by the
+  message's key.
+- `column.truncate.to.128001.chars` cuts every longer text, so that its row fits into a Kafka
+  message, 1 MB. No answer can hold more than 128,000 characters, so the indexer refuses a row with a
+  longer `content`, and the record leaves search.
 
-A larger row is skipped, and only [Debezium's log](../../docs/operations.md#failure-playbooks) says so.
+[A row can still be too large](../../docs/operations.md#failure-playbooks) if it has several such
+texts, or a very long list.
 
 `scripts/seed_demo.py` uses Debezium's idempotent `PUT /connectors/{name}/config` endpoint. The
 indexer consumes `catalog.public.pricing_rules` and `fulfillment.public.fulfillment_rules` with

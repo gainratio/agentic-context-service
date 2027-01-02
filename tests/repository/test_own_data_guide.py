@@ -59,16 +59,20 @@ def test_the_indexer_refuses_a_row_without_a_listed_column(column: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_record_without_jobs_is_refused_and_leaves_search_as_the_guide_says() -> None:
+@pytest.mark.parametrize(
+    "fault", [{"allowed_purposes": []}, {"content": "x" * 128_001}], ids=["no jobs", "too long"]
+)
+async def test_a_refused_record_leaves_search_as_the_guide_says(fault: dict[str, Any]) -> None:
     assert (
-        "is refused. That happens if you leave the list empty, or if PostgreSQL doesn't send a "
-        "long text (see step 2). The record then leaves search until you correct the row"
+        "is refused. That happens if you leave the list empty, if `content` has more than 128,000 "
+        "characters, which no answer can hold, or if PostgreSQL doesn't send a long text (see "
+        "step 2). The record then leaves search until you correct the row"
     ) in " ".join(GUIDE.split())
     store = AsyncMock()
     indexer = IndexerProcessor(store=store, normalizer=CdcNormalizer(tenant_id="demo-retail"))
 
-    with pytest.raises(UnusableMessageError, match="allowed_purposes"):
-        await indexer.process(_event({**ROW, "allowed_purposes": []}))
+    with pytest.raises(UnusableMessageError, match=next(iter(fault))):
+        await indexer.process(_event(ROW | fault))
 
     store.tombstone_canonical.assert_awaited_once()
 
@@ -80,11 +84,11 @@ def test_the_sql_creates_exactly_the_listed_columns() -> None:
     assert tuple(created) == COLUMNS
 
 
-def test_the_connector_settings_ask_for_whole_rows_of_every_table_they_copy() -> None:
-    settings = dict(re.findall(r'"([\w.]+)": "([^"]+)"', GUIDE))
-    tables = settings["table.include.list"].split(",")
-    assert "public.faq" in tables
-    assert settings["replica.identity.autoset.values"] == ",".join(f"{t}:FULL" for t in tables)
+def test_the_guides_table_is_copied_as_whole_rows_without_another_setting() -> None:
+    connector = json.loads((ROOT / "connectors/postgres-debezium/connector.json").read_text())
+    assert "add `,public.faq` to the end of `table.include.list`" in " ".join(GUIDE.split())
+    assert "table.include.list" in connector
+    assert connector["replica.identity.autoset.values"] == ".*:FULL"
 
 
 def test_the_listed_sensitivity_levels_are_the_ones_the_rules_know() -> None:

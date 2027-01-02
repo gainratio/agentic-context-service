@@ -96,15 +96,24 @@ def test_local_indexer_consumes_every_declared_showcase_cdc_topic() -> None:
 @pytest.mark.parametrize("name", ["connector.json", "fulfillment-connector.json"])
 def test_a_connector_gets_the_whole_row_of_the_tables_it_reads_and_sends_it_once(name: str) -> None:
     connector = json.loads((ROOT / "connectors/postgres-debezium" / name).read_text())
-    tables = connector["table.include.list"].split(",")
     transform = f"transforms.{connector['transforms']}"
 
-    assert connector["replica.identity.autoset.values"] == ",".join(f"{t}:FULL" for t in tables)
+    # Debezium applies this only to the tables in `table.include.list`.
+    assert connector["replica.identity.autoset.values"] == ".*:FULL"
     # With the old row beside the new one, a row of half a megabyte no longer fits in a message.
     assert (
         connector[f"{transform}.type"] == "org.apache.kafka.connect.transforms.ReplaceField$Value"
     )
     assert connector[f"{transform}.exclude"] == "before"
+
+
+@pytest.mark.parametrize("name", ["connector.json", "fulfillment-connector.json"])
+def test_a_text_that_no_answer_can_hold_is_cut_so_that_its_row_fits_in_a_message(name: str) -> None:
+    """Debezium drops a change that is too large, and the old version would stay in search."""
+    connector = json.loads((ROOT / "connectors/postgres-debezium" / name).read_text())
+
+    # One more than the indexer accepts, so that it can tell that the text was cut.
+    assert connector["column.truncate.to.128001.chars"] == ".*"
 
 
 def test_inward_layers_import_no_vendor_frameworks() -> None:

@@ -22,6 +22,7 @@ from agentic_context_service.adapters.opensearch import (
     OpenSearchContextStore,
     RejectedDocumentError,
 )
+from agentic_context_service.api.models import RetrievalOptions
 from agentic_context_service.indexer import (
     CdcNormalizer,
     IndexerProcessor,
@@ -45,6 +46,7 @@ RECORDED_TOPICS = (
 # Read as a time in milliseconds, 10**14 is valid and far in the future.
 ODD_NUMBERS = (-1, 0, 10**14, 10**20, 10**30, float("inf"))
 ODD_VALUES: tuple[object, ...] = (None, "", " ", "x", "\ud800", True, *ODD_NUMBERS, [], [None], {})
+LARGEST_KAFKA_MESSAGE = 1_048_576
 
 
 def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
@@ -76,6 +78,11 @@ def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
         "op": operation,
         "ts_ms": 1_789_819_200_000,
     }
+
+
+def _cut_by_debezium(text: str) -> str:
+    """Cut a text as the connectors ask for. Debezium counts an emoji as two, and can halve one."""
+    return text.encode("utf-16-le")[: 2 * 128_001].decode("utf-16-le", "surrogatepass")
 
 
 def _message(event: object) -> RecordedMessage:
@@ -620,6 +627,36 @@ async def test_a_stand_in_is_never_taken_for_the_value(
 
     with pytest.raises(UnusableMessageError, match=f"did not send {column},"):
         await _processor(AsyncMock()).process(event)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    ["x" * 1_100_000, "😀" * 600_000, "x" + "😀" * 600_000],
+    ids=["letters", "emoji", "half an emoji at the end"],
+)
+async def test_a_text_that_debezium_had_to_cut_is_never_taken_for_the_whole(
+    text: str, recorded_topic: ReadTopic
+) -> None:
+    event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
+    event["after"]["content"] = _cut_by_debezium(text)
+    assert len(json.dumps(event)) < LARGEST_KAFKA_MESSAGE
+
+    with pytest.raises(UnusableMessageError, match="content must have at most 128,000 characters"):
+        await _processor(AsyncMock()).process(event)
+
+
+@pytest.mark.asyncio
+async def test_a_text_is_used_as_long_as_an_answer_can_hold_it(recorded_topic: ReadTopic) -> None:
+    answer = RetrievalOptions.model_json_schema()["properties"]["max_context_tokens"]
+    event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
+    event["after"]["content"] = "x" * 4 * answer["maximum"]
+    store = AsyncMock()
+
+    await _processor(store).process(event)
+
+    stored, _ = store.index_canonical.await_args.args
+    assert stored["content"] == "x" * 128_000
 
 
 @pytest.mark.asyncio

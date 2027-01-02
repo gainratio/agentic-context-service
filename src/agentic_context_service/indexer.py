@@ -62,6 +62,9 @@ _COLUMNS = frozenset(
 _MAX_VECTORS = 2_000
 # What Debezium writes in place of a long value that PostgreSQL did not send.
 _NOT_SENT = "__debezium_unavailable_value"
+# No answer can hold a longer text: at most 32,000 tokens, of four characters each. Debezium cuts a
+# text one character later, because a row of more than 1 MB doesn't fit into a Kafka message.
+_MAX_TEXT = 128_000
 # What an event that can't be read raises, whichever of its fields is wrong.
 _UNREADABLE = (KeyError, TypeError, ValueError, OverflowError, RecursionError)
 
@@ -176,6 +179,8 @@ class CdcNormalizer:
             raise ValueError(f"Debezium row missing fields: {', '.join(missing)}")
         if not isinstance(row["allowed_purposes"], list) or not row["allowed_purposes"]:
             raise ValueError("allowed_purposes must be a non-empty array")
+        if _length(str(row["content"])) > _MAX_TEXT:
+            raise ValueError(f"content must have at most {_MAX_TEXT:,} characters")
 
     @staticmethod
     def _ordering_version(source: Mapping[str, Any], row: Mapping[str, Any], operation: str) -> int:
@@ -389,6 +394,11 @@ def _require_long_values(row: Mapping[str, Any], source: Mapping[str, Any]) -> N
             f"Run ALTER TABLE {source['schema']}.{source['table']} REPLICA IDENTITY FULL; "
             "and then change the row again"
         )
+
+
+def _length(text: str) -> int:
+    """Count characters as Debezium does: an emoji is two, and the last one may be cut in half."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _delete_marker(source: NormalizedSource) -> dict[str, Any]:
