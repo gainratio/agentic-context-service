@@ -111,9 +111,10 @@ docker compose -f deploy/compose/docker-compose.yml run --rm \
   -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
 ```
 
-It prints one line that says it can't reach the Hugging Face Hub. That is harmless, because the model
-is in the image. After that it prints nothing. In a second terminal, this shows how many messages it
-still has to read, as `TOTAL-LAG`. With the demo's data, that is 0 after about 20 seconds:
+It says that it can't reach the Hugging Face Hub. That is harmless, because the model is in the
+image. Once the model is loaded, it prints nothing more. In a second terminal, this shows how many
+messages it still has to read, as `TOTAL-LAG`. With the demo's data, that is 0 after about half a
+minute:
 
 ```bash
 docker compose -f deploy/compose/docker-compose.yml exec redpanda \
