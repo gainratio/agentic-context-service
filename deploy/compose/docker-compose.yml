@@ -108,7 +108,7 @@ services:
         - CMD-SHELL
         - >-
           status=$$(curl --fail --silent "http://localhost:8083/connectors?expand=status") &&
-          ! echo "$$status" | grep --quiet '"state":"FAILED"'
+          ! echo "$$status" | grep -q '"state":"FAILED"'
       interval: 5s
       timeout: 3s
       retries: 3
@@ -163,12 +163,12 @@ services:
       - /bin/sh
       - -c
       - |
+        connectors=http://debezium:8083/connectors
         while sleep 30; do
-          for name in agentic-context-retail agentic-context-fulfillment; do
-            connector=http://debezium:8083/connectors/$$name
-            curl --silent $$connector/status | grep --quiet '"state":"FAILED"' &&
+          for name in $$(curl --silent --fail $$connectors | tr -d '[]"' | tr , ' '); do
+            curl --silent $$connectors/$$name/status | grep -q '"state":"FAILED"' &&
               curl --silent --write-out '\n' --request POST \
-                "$$connector/restart?includeTasks=true&onlyFailed=true"
+                "$$connectors/$$name/restart?includeTasks=true&onlyFailed=true"
           done
         done
     restart: unless-stopped
