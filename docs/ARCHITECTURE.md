@@ -54,8 +54,9 @@ import no vendor library. See [ADR 0001](adr/0001-hexagonal-context-plane.md).
 
 - Retrieve tenant-scoped, policy-filtered, hybrid-ranked context with mandatory citations and
   freshness through one bounded API. See the [OpenAPI contract](../packages/contracts/openapi.yaml).
-- Project PostgreSQL changes into the index asynchronously, with deterministic replay, ordering,
-  and deletion behavior. See [ADR 0004](adr/0004-versioned-indices-and-atomic-aliases.md) and
+- Copy new and changed PostgreSQL rows into the search index, in the right order, even when a
+  change arrives twice. Deleting rows [doesn't work yet](#use-your-own-data). See
+  [ADR 0004](adr/0004-versioned-indices-and-atomic-aliases.md) and
   [ADR 0005](adr/0005-bounded-retries-and-checkpoints.md).
 - Store assistant memory that stays visibly labeled as non-authoritative. See the
   [specification](specification.md).
@@ -138,6 +139,10 @@ When you change a row, the new version is in search within seconds. That include
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
 it. Don't leave the list empty, though. An empty list is refused, and the old version stays in
 search. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
+
+**Don't delete rows for now.** A deleted row stays in search, and the service stops copying changes
+from every table. A fix is on the way. To take a record's text out of search today, change the row
+instead: replace its `title` and `content`, and set its job to `nobody`.
 
 ## Use it in your own code
 
@@ -316,8 +321,8 @@ status. Other routes: `POST /v1/context:batchRetrieve`, `POST /v1/memories`,
   comes from the trusted gateway. For SSO, rotating tokens, or an external identity provider,
   implement `BearerAuthenticator` and pass it to `create_app(authenticator=...)`.
 - **Refuses rather than warns:** if OPA is unavailable or undecided, the retrieval endpoints refuse
-  the request and readiness fails. A delayed event cannot bring back a deleted record, and an
-  equal-version conflict is reported rather than resolved by last-write-wins. In the agent
+  the request and readiness fails. An older change that arrives late never replaces a newer one, and
+  an equal-version conflict is reported rather than resolved by last-write-wins. In the agent
   examples, a missing tool call, stale or conflicting evidence, or a provider failure refuses to
   reserve.
 - **Not protected:** a compromised host or operator, and anything the model provider you opt into
@@ -333,9 +338,9 @@ vulnerability.
 
 ## What the tests prove, and what they do not
 
-- Permission filtering, citation, freshness, replay, ordering, and deletion rules: the unit,
-  contract, and security suites under [`tests/`](../tests/), run by `make verify` with at least 90%
-  line and branch coverage.
+- Permission filtering, citation, freshness, replay, and ordering rules: the unit, contract, and
+  security suites under [`tests/`](../tests/), run by `make verify` with at least 90% line and
+  branch coverage.
 - Real OpenSearch and CDC behavior: the real-OpenSearch tests run in Dagger CI and locally in
   `make verify-ci`; `ACS_TEST_OPENSEARCH_URL` points them at a cluster, and without it they are
   skipped during a plain `make verify`.

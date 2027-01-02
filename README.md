@@ -57,14 +57,14 @@ product.
 
 ## What it does not do
 
-- It is Beta, and not on PyPI. Install the current version from this repository.
+- It is Beta, and not on PyPI.
 - It copies from PostgreSQL only, and only from tables with
   [these nine columns](docs/ARCHITECTURE.md#use-your-own-data). For anything else, you write the
   import.
-- It is not a chat app. It is the lookup your assistants call.
 - It has no single sign-on. Each assistant gets a fixed secret token, or you
   [plug in your own login](docs/ARCHITECTURE.md#security-and-trust-model).
-- It searches its own copy of your data. New and changed rows show up there a moment later.
+- It searches its own copy of your data. New and changed rows show up there a moment later. Don't
+  delete rows yet: a deleted row stays in that copy, and copying stops. A fix is on the way.
 - The Docker setup is for trying it on a laptop, not for production.
 - It sends nothing outside your machines
   [by default](docs/ARCHITECTURE.md#what-leaves-your-machines). But if your assistant runs on an AI

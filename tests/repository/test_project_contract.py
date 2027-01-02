@@ -231,10 +231,13 @@ def test_local_opa_healthcheck_execs_the_opa_binary_without_a_shell() -> None:
 def test_local_stack_does_not_report_usage_to_the_makers_of_its_images() -> None:
     # Unless told not to, OPA contacts api.github.com at every start and Redpanda sends usage
     # reports. The README says the service sends nothing outside your machines by default.
-    services = _compose_services()
+    opa, redpanda = (_compose_services()[name]["command"] for name in ("opa", "redpanda"))
+    assert isinstance(opa, list)
+    assert isinstance(redpanda, list)
 
-    assert "--disable-telemetry" in str(services["opa"]["command"])
-    assert "--set=redpanda.enable_metrics_reporter=false" in str(services["redpanda"]["command"])
+    assert "--disable-telemetry" in opa
+    # Two items on purpose: Redpanda refuses "--set=..." written as one and does not start.
+    assert redpanda[redpanda.index("--set") + 1] == "redpanda.enable_metrics_reporter=false"
 
 
 def test_local_stack_images_avoid_the_retired_personal_mirror() -> None:

@@ -73,7 +73,8 @@ services:
       - --node-id=0
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
-      - --set=redpanda.enable_metrics_reporter=false
+      - --set
+      - redpanda.enable_metrics_reporter=false
     ports: ["19092:19092", "9644:9644"]
     volumes: ["redpanda-data:/var/lib/redpanda/data"]
     healthcheck:
