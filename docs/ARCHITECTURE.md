@@ -154,8 +154,9 @@ When you change a row, the new version is in search within seconds. That include
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
 it. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
 
-A change that can't be used, such as one that leaves the list empty, is refused. The record then
-leaves search until you correct the row, because its old version may allow what the new one forbids.
+A change that can't be used is refused. That happens if you leave the list empty, or if PostgreSQL
+doesn't send a long text (see step 2). The record then leaves search until you correct the row,
+because its old version may allow what the new one forbids.
 [This command](operations.md#failure-playbooks) shows which changes were refused, and why.
 
 When you delete a row, it leaves search within seconds, and the index forgets its text. It keeps only

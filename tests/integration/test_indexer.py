@@ -385,6 +385,27 @@ async def test_a_deleted_record_is_forgotten_by_the_embedding_cache(
 
 
 @pytest.mark.asyncio
+async def test_the_worker_knows_the_vectors_of_the_last_2000_rows_and_no_more() -> None:
+    embedder = AsyncMock()
+    embedder.embed.return_value = tuple(0.5 for _ in range(384))
+    processor = _processor(AsyncMock(), embedder)
+
+    async def texts_embedded_for(*rows: int) -> int:
+        before = embedder.embed.await_count
+        for row in rows:
+            event = _debezium_event()
+            event["after"]["sku"] = f"ROW-{row}"
+            await processor.process(event)
+        return int(embedder.embed.await_count - before)
+
+    assert await texts_embedded_for(*range(2_000)) == 2_000
+    assert await texts_embedded_for(*range(2_000)) == 0
+    assert await texts_embedded_for(2_000) == 1  # Now the row not seen for longest is forgotten.
+    assert await texts_embedded_for(1) == 0
+    assert await texts_embedded_for(0) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("value", "reason"),
     [

@@ -58,6 +58,8 @@ _COLUMNS = frozenset(
         "updated_at",
     }
 )
+# How many rows' vectors to keep, for changes that leave the text alone. They take about 25 MB.
+_MAX_VECTORS = 2_000
 # What Debezium writes in place of a long value that PostgreSQL did not send.
 _NOT_SENT = "__debezium_unavailable_value"
 # What an event that can't be read raises, whichever of its fields is wrong.
@@ -271,11 +273,12 @@ class IndexerProcessor:
     async def _vector(self, document: dict[str, Any]) -> tuple[float, ...]:
         """Embed the text, or reuse the last vector if the text has not changed."""
         document_id, content_hash = document["document_id"], document["lineage"]["content_hash"]
-        cached = self._vectors.get(document_id)
-        if cached is not None and cached[0] == content_hash:
-            return cached[1]
-        vector = await self._embedder.embed(document["content"])
-        self._vectors[document_id] = (content_hash, vector)
+        known_hash, vector = self._vectors.pop(document_id, ("", ()))
+        if known_hash != content_hash:
+            vector = await self._embedder.embed(document["content"])
+        self._vectors[document_id] = (content_hash, vector)  # The newest goes last.
+        if len(self._vectors) > _MAX_VECTORS:
+            del self._vectors[next(iter(self._vectors))]
         return vector
 
     def _document(self, source: NormalizedSource) -> dict[str, Any]:

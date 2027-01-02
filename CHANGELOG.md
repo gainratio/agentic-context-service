@@ -43,6 +43,8 @@ versioning.
   you added a table of your own, name it in `replica.identity.autoset.values` too, as
   [the guide](docs/ARCHITECTURE.md#use-your-own-data) shows.
 - Debezium's messages no longer hold the row as it was before a change (`before`).
+- The indexer keeps the vectors of the last 2,000 rows it has seen. Before, it kept every one, so it
+  needed more and more memory.
 - `packages/contracts/jsonschema/canonical-document.schema.json` now says what is kept of a deleted
   row: its key and when it was deleted, and none of its text.
 - The showcase workflow's check context is now `Showcase UI` (was `Chromium showcase proof`), so
