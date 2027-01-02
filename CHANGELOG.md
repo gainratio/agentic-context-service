@@ -75,6 +75,9 @@ versioning.
   asked through the API found nothing.
 - The production-stack benchmark timed searches that found nothing, for the same reason. It now fails
   when a search finds nothing, and `reports/performance-stack.*` has been measured again.
+- `make up` no longer fails now and then on a fresh clone with "container
+  agentic-context-service-api-1 is unhealthy". The API and the indexer make the same indexes when
+  they start, and the slower one used to stop because an index was already there. Now it uses it.
 - The optional `SentenceTransformerEmbedder` now loads its model once and serializes model
   encoding across concurrent requests. Concurrent lazy loads and concurrent `encode` calls from
   the API's thread pool could crash the server process, which the production-stack benchmark

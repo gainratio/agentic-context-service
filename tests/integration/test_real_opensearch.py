@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -112,6 +113,27 @@ async def index() -> AsyncIterator[RealIndex]:
 
 def _every_way(*texts: str) -> dict[str, list[str]]:
     return dict.fromkeys(WAYS_TO_ASK, sorted(texts))
+
+
+@pytest.mark.asyncio
+async def test_programs_that_start_at_the_same_moment_share_the_indexes(index: RealIndex) -> None:
+    await index.client.indices.delete(index=f"{index.prefix}-*")
+
+    await asyncio.gather(index.store.ensure_schema(), index.store.ensure_schema())
+
+    assert await index.store.ready()
+
+
+@pytest.mark.asyncio
+async def test_a_program_that_starts_again_keeps_what_the_index_holds(
+    index: RealIndex, recorded_topic: ReadTopic
+) -> None:
+    insert_boot, *_ = recorded_topic("pricing_rules-default")
+    await index.deliver(insert_boot)
+
+    await index.store.ensure_schema()
+
+    assert await index.answers("pricing-analysis") == _every_way("Boots ship in two days.")
 
 
 @pytest.mark.asyncio

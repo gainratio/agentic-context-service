@@ -27,16 +27,13 @@ CANONICAL_TEMPLATE = (
 
 @pytest.fixture
 def client() -> Any:
-    fake = AsyncMock()
-    fake.indices.exists.side_effect = [False, False, False, True, True, True]
-    return fake
+    return AsyncMock()
 
 
 @pytest.mark.asyncio
-async def test_schema_bootstrap_is_explicit_and_repeatable(client: Any) -> None:
+async def test_schema_bootstrap_is_explicit(client: Any) -> None:
     store = OpenSearchContextStore(client, index_prefix="acs-test")
 
-    await store.ensure_schema()
     await store.ensure_schema()
 
     client.indices.put_index_template.assert_any_call(
@@ -48,6 +45,30 @@ async def test_schema_bootstrap_is_explicit_and_repeatable(client: Any) -> None:
     assert create["index"] == "acs-test-institutional-v1-000001"
     assert create["body"]["aliases"]["acs-test-institutional-write"]["is_write_index"] is True
     assert "dynamic" in create["body"]["mappings"]
+
+
+@pytest.mark.asyncio
+async def test_an_index_that_another_program_made_a_moment_ago_is_used(client: Any) -> None:
+    client.indices.exists.return_value = False
+    client.indices.create.side_effect = _refusal(
+        "resource_already_exists_exception", "index [acs-test-evidence-v1-000001] already exists"
+    )
+
+    await OpenSearchContextStore(client, index_prefix="acs-test").ensure_schema()
+
+    aliases = {call.kwargs["name"] for call in client.indices.put_alias.await_args_list}
+    assert {"acs-test-evidence-read", "acs-test-evidence-write"} <= aliases
+
+
+@pytest.mark.asyncio
+async def test_any_other_refusal_to_create_an_index_stops_the_start(client: Any) -> None:
+    client.indices.exists.return_value = False
+    client.indices.create.side_effect = _refusal(
+        "validation_exception", "this action would add [1] shards, but this cluster has [1000]"
+    )
+
+    with pytest.raises(RequestError, match="validation_exception"):
+        await OpenSearchContextStore(client, index_prefix="acs-test").ensure_schema()
 
 
 def test_the_adapter_provisions_exactly_the_canonical_index_template(client: Any) -> None:

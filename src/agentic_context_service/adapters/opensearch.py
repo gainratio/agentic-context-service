@@ -21,6 +21,7 @@ _MAX_RESULTS = 100
 _MAX_CANDIDATES = 500
 _NOT_FOUND = 404
 _CONFLICT = 409
+_ALREADY_EXISTS = "resource_already_exists_exception"
 # How OpenSearch begins a refusal (HTTP 400) that is about the index, not the document. It ends when
 # an operator repairs the index, so the document has to wait.
 _INDEX_FAULTS = (
@@ -389,23 +390,21 @@ class OpenSearchContextStore:
         )
 
     async def _provision(self, family: _IndexFamily) -> None:
+        """Make the index, or go on with the one that an earlier or a faster start has made."""
         await self._client.indices.put_index_template(
             name=family.template_name,
             body=self._template(family),
         )
-        if not await self._client.indices.exists(index=family.physical):
+        aliases = {family.read_alias: {}, family.write_alias: {"is_write_index": True}}
+        try:
             await self._client.indices.create(
                 index=family.physical,
-                body={
-                    "mappings": family.mappings,
-                    "aliases": {
-                        family.read_alias: {},
-                        family.write_alias: {"is_write_index": True},
-                    },
-                },
+                body={"mappings": family.mappings, "aliases": aliases},
             )
-            return
-        await self._ensure_aliases(family)
+        except RequestError as error:
+            if error.error != _ALREADY_EXISTS:
+                raise
+            await self._ensure_aliases(family)
 
     async def _ensure_aliases(self, family: _IndexFamily) -> None:
         await self._client.indices.put_alias(index=family.physical, name=family.read_alias)
