@@ -26,8 +26,8 @@ versioning.
 - `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
   does this twice, and checks each time that search follows. It also takes a job off a row with a long
   text and gives it back, and checks that the text is still whole. Then it takes the job off while
-  the text grows to more than 1 MB, and checks that the row leaves search. At last it kills
-  PostgreSQL, and checks that a later change still arrives.
+  the text grows to more than 1 MB, and checks that the row leaves search. Last, it kills
+  PostgreSQL and checks that a later change still arrives.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
   Docker setup, the policies, the code in `src`, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
@@ -91,8 +91,10 @@ versioning.
 - **Copying goes on after PostgreSQL or your computer was restarted.** Debezium gives up when
   PostgreSQL is away for more than about ten seconds. From then on nothing was copied from that
   database, Docker still said "healthy", and `make up` didn't help. The Docker stack now starts
-  Debezium's failed task again by itself, and calls Debezium unhealthy until it runs. If you run Kafka
-  Connect yourself, [here is what to watch](docs/operations.md#failure-playbooks).
+  Debezium's failed task again by itself, and doesn't call Debezium healthy until it runs. If you run
+  Kafka Connect yourself, [here is what to watch](docs/operations.md#failure-playbooks).
+- When Kafka Connect refuses a connector file, for example because of a wrong password, the log of
+  `debezium-init` now says why. Docker Compose showed an empty one.
 - **A row that outgrows a Kafka message, 1 MB, no longer stays in search as it was.** Debezium
   dropped such a change, and only its log said so. If the same change took a job off the row,
   assistants with that job still found the old version. Now Debezium cuts a long text, and the row

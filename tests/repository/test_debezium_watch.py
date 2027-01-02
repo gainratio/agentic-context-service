@@ -25,7 +25,7 @@ class Shell:
 
     folder: Path
 
-    def run(self, command: str, **programs: str) -> bool:
+    def run(self, command: str, **programs: str) -> subprocess.CompletedProcess[str]:
         for name, script in programs.items():
             program = self.folder / name
             program.write_text(f'#!/bin/sh\necho "$*" >> "$0.calls"\n{script}\n')
@@ -33,7 +33,7 @@ class Shell:
         path = f"{self.folder}:{os.environ['PATH']}"
         # In a compose file $$ stands for $.
         argv = ["/bin/sh", "-c", command.replace("$$", "$")]
-        return subprocess.run(argv, env={"PATH": path}, check=False).returncode == 0
+        return subprocess.run(argv, env={"PATH": path}, check=False, capture_output=True, text=True)
 
     def calls(self, name: str) -> list[str]:
         return (self.folder / f"{name}.calls").read_text().splitlines()
@@ -68,7 +68,7 @@ def test_docker_calls_debezium_healthy_only_while_nothing_has_failed(
     kind, command = SERVICES["debezium"]["healthcheck"]["test"]
 
     assert kind == "CMD-SHELL"
-    assert shell.run(command, curl=curl) is healthy
+    assert (shell.run(command, curl=curl).returncode == 0) is healthy
 
 
 def _connect(**states: str) -> str:
@@ -110,3 +110,15 @@ def test_a_corrected_connector_can_be_registered_while_debezium_is_not_healthy()
     assert second["depends_on"] == {
         "debezium-init": {"condition": "service_completed_successfully"}
     }
+
+
+@pytest.mark.parametrize("service", ["debezium-init", "fulfillment-debezium-init"])
+def test_the_log_says_why_kafka_connect_refused_a_connector(service: str, shell: Shell) -> None:
+    command = SERVICES[service]["command"][-1]
+    refuse = "case $* in *PUT*) printf 400 ;; esac"
+
+    done = shell.run(command, curl=refuse, cat="printf 'wrong password'")
+
+    assert done.returncode == 1
+    # Kafka Connect's answer has no line break, and Docker Compose leaves such a last line out.
+    assert done.stdout == "wrong password\n"

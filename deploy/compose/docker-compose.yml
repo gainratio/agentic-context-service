@@ -133,7 +133,7 @@ services:
         -X PUT -H 'Content-Type: application/json'
         --data-binary @/connector.json
         http://debezium:8083/connectors/agentic-context-retail/config);
-        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; exit 1; }
+        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; echo; exit 1; }
     restart: "no"
 
   fulfillment-debezium-init:
@@ -150,7 +150,7 @@ services:
         -X PUT -H 'Content-Type: application/json'
         --data-binary @/connector.json
         http://debezium:8083/connectors/agentic-context-fulfillment/config);
-        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; exit 1; }
+        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; echo; exit 1; }
     restart: "no"
 
   # Debezium gives up when PostgreSQL is away for more than about ten seconds. Nothing is copied

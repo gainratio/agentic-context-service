@@ -54,7 +54,7 @@ the write path is healthy.
 about ten seconds, and nothing is copied until
 [its connector is restarted](https://debezium.io/documentation/reference/3.2/connectors/postgresql.html#postgresql-becomes-unavailable).
 In the Docker version, the service `debezium-restart` does that within about 30 seconds after
-PostgreSQL is back. Until then `docker compose ps` calls Debezium unhealthy.
+PostgreSQL is back. Until then `docker compose ps` doesn't call Debezium healthy.
 
 If you run Kafka Connect yourself, watch the `state` of each task in
 `GET /connectors/<name>/status`. When it says `FAILED`, this starts it again:
@@ -62,6 +62,18 @@ If you run Kafka Connect yourself, watch the `state` of each task in
 ```bash
 curl -X POST 'http://localhost:8083/connectors/agentic-context-retail/restart?includeTasks=true&onlyFailed=true'
 ```
+
+**A connector file has a mistake:** if Kafka Connect refuses the file, `make up` fails and names
+`debezium-init` or `fulfillment-debezium-init`. The log of that service says why:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml logs debezium-init fulfillment-debezium-init
+```
+
+Some mistakes show only when the connector starts, so `make up` can still succeed. Debezium is
+unhealthy a moment later, and `trace` in the connector's status says why. Correct the file, and run
+`make up`. If that still calls Debezium unhealthy, run it again, because Docker only looks every few
+seconds.
 
 **DLQ:** the Kafka topic `context.dlq` keeps each message the indexer couldn't use, exactly as it
 arrived. The header `reason` says what is wrong with it, and `origin` says where it was
