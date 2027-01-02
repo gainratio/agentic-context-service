@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -44,6 +45,23 @@ _MAX_DISCOUNT_PERCENT = 100
 _MAX_SHOWCASE_ID = 200
 _PIPELINE_VERSION = "retail-pricing.v1"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_COLUMNS = frozenset(
+    {
+        "sku",
+        "brand",
+        "market",
+        "title",
+        "content",
+        "classification",
+        "allowed_purposes",
+        "source_version",
+        "updated_at",
+    }
+)
+# What Debezium writes in place of a long value that PostgreSQL did not send.
+_NOT_SENT = "__debezium_unavailable_value"
+# What an event that can't be read raises, whichever of its fields is wrong.
+_UNREADABLE = (KeyError, TypeError, ValueError, OverflowError, RecursionError)
 
 
 class IndexerStore(Protocol):
@@ -91,18 +109,29 @@ class CdcNormalizer:
         self._tenant_id = tenant_id
 
     def parse(self, event: Mapping[str, Any]) -> NormalizedSource:
-        operation = self._operation(event)
-        row = self._row(event, operation)
-        source = self._source(event)
-        ordering_version = self._ordering_version(source, row, operation)
+        """Read a change, or only the row's key when the row was deleted."""
+        if event.get("op") == "d":
+            return self.parse_key(event)
+        row = self._row(event)
+        self._validate_row(row)
+        _require_long_values(row, self._source(event))
+        version = int(row["source_version"])
+        return replace(
+            self.parse_key(event), operation="UPSERT", record=row, source_version=version
+        )
+
+    def parse_key(self, event: Mapping[str, Any]) -> NormalizedSource:
+        """Read only which row an event is about, and its place in the order, as for a delete."""
+        row, source = self._row(event), self._source(event)
+        ordering_version = self._ordering_version(source, row, event["op"])
         return NormalizedSource(
-            operation="DELETE" if operation == "d" else "UPSERT",
-            record=row,
+            operation="DELETE",
+            record={"sku": row["sku"]},
             source=self._source_name(source),
             resource=str(source["table"]),
             record_id=str(row["sku"]),
             # A deleted row has no version of its own, so its WAL position stands in.
-            source_version=int(row.get("source_version", ordering_version)),
+            source_version=ordering_version,
             ordering_version=ordering_version,
             occurred_at=_occurred_at(event),
         )
@@ -114,21 +143,18 @@ class CdcNormalizer:
             raise ValueError("unsupported Debezium operation")
         return operation
 
-    def _row(self, event: Mapping[str, Any], operation: str) -> dict[str, Any]:
-        """Return the row as it is now, or only the key of a deleted one.
+    def _row(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        """Return the row as it is now, or as Debezium knows a deleted one.
 
-        Unless the table has REPLICA IDENTITY FULL, every other column of a deleted row is a blank
-        that Debezium filled in.
+        Unless the table has REPLICA IDENTITY FULL, that is the key, and a blank in every other
+        column.
         """
-        row_key = "before" if operation == "d" else "after"
+        row_key = "before" if self._operation(event) == "d" else "after"
         row = event.get(row_key)
         if not isinstance(row, dict):
             raise ValueError(f"Debezium {row_key} row is required")
         if row.get("sku") in (None, ""):
             raise ValueError("Debezium row sku is required")
-        if operation == "d":
-            return {"sku": row["sku"]}
-        self._validate_row(row)
         return row
 
     @staticmethod
@@ -148,18 +174,7 @@ class CdcNormalizer:
 
     @staticmethod
     def _validate_row(row: Mapping[str, Any]) -> None:
-        required = {
-            "sku",
-            "brand",
-            "market",
-            "title",
-            "content",
-            "classification",
-            "allowed_purposes",
-            "source_version",
-            "updated_at",
-        }
-        missing = sorted(required - row.keys())
+        missing = sorted(_COLUMNS - row.keys())
         if missing:
             raise ValueError(f"Debezium row missing fields: {', '.join(missing)}")
         if not isinstance(row["allowed_purposes"], list) or not row["allowed_purposes"]:
@@ -197,13 +212,32 @@ class IndexerProcessor:
         self._vectors: dict[str, tuple[str, tuple[float, ...]]] = {}
 
     async def process(self, event: Mapping[str, Any]) -> ShowcaseCdcBundle | None:
-        """Store one change, or raise UnusableMessageError if the event can never be stored."""
+        """Store one change. If that can never work, take its row out of search and raise."""
+        try:
+            return await self._apply(event)
+        except (UnusableMessageError, RejectedDocumentError):
+            await self._withhold(event)
+            raise
+
+    async def _withhold(self, event: Mapping[str, Any]) -> None:
+        """Hide a row, because the version in search may allow what the new one forbids."""
+        try:
+            change = self._normalizer.parse_key(event)
+            # The marker goes just before the change, so that the corrected change still fits.
+            marker = replace(change, ordering_version=change.ordering_version - 1)
+            document = self._document(marker)
+        except _UNREADABLE:
+            return  # The event doesn't say which row it is about.
+        with suppress(RejectedDocumentError):
+            await self._process_delete(marker, document)
+
+    async def _apply(self, event: Mapping[str, Any]) -> ShowcaseCdcBundle | None:
         try:
             # No I/O in here, so whatever fails is the fault of the event itself.
             source = self._normalizer.parse(event)
             document = self._document(source)
             showcase = _showcase_bundle(source, document["document_id"])
-        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
+        except _UNREADABLE as error:
             raise UnusableMessageError(f"unusable Debezium event: {error!r}") from error
         if source.operation == "DELETE":
             await self._process_delete(source, document)
@@ -335,6 +369,17 @@ async def process_record(
     if showcase is not None and showcase_publisher is not None:
         await showcase_publisher.publish(showcase)
     await consumer.commit()
+
+
+def _require_long_values(row: Mapping[str, Any], source: Mapping[str, Any]) -> None:
+    """Refuse a row with a stand-in where PostgreSQL left a long value out."""
+    left_out = sorted(name for name in _COLUMNS if row[name] in (_NOT_SENT, [_NOT_SENT]))
+    if left_out:
+        raise ValueError(
+            f"PostgreSQL did not send {', '.join(left_out)}, a long value that has not changed. "
+            f"Run ALTER TABLE {source['schema']}.{source['table']} REPLICA IDENTITY FULL; "
+            "and then change the row again"
+        )
 
 
 def _delete_marker(source: NormalizedSource) -> dict[str, Any]:

@@ -526,6 +526,111 @@ async def test_a_document_the_index_refuses_is_set_aside_with_the_reason(
 
 
 @pytest.mark.asyncio
+async def test_a_change_without_its_long_text_is_set_aside_with_the_way_to_repair_it(
+    recorded_topic: ReadTopic,
+) -> None:
+    _, change = recorded_topic("pricing_rules-long-default")
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+
+    await process_record(change, processor=_processor(store), consumer=consumer, dlq=dlq)
+
+    store.index_canonical.assert_not_awaited()
+    set_aside, why = dlq.publish.await_args.args
+    assert set_aside is change
+    assert "content" in why
+    assert "ALTER TABLE public.pricing_rules REPLICA IDENTITY FULL;" in why
+    consumer.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_list_of_jobs_that_was_not_sent_is_not_taken_for_a_job(
+    recorded_topic: ReadTopic,
+) -> None:
+    event = json.loads(recorded_topic("pricing_rules-long-full")[1].value or b"")
+    event["after"]["allowed_purposes"] = ["__debezium_unavailable_value"]
+
+    with pytest.raises(UnusableMessageError, match="allowed_purposes"):
+        await _processor(AsyncMock()).process(event)
+
+
+@pytest.mark.asyncio
+async def test_a_long_value_nobody_reads_may_be_missing(recorded_topic: ReadTopic) -> None:
+    event = json.loads(recorded_topic("pricing_rules-long-full")[1].value or b"")
+    event["after"]["notes"] = "__debezium_unavailable_value"
+    store = AsyncMock()
+
+    await _processor(store).process(event)
+
+    store.index_canonical.assert_awaited_once()
+
+
+def _without_jobs(event: dict[str, Any]) -> None:
+    event["after"]["allowed_purposes"] = []
+
+
+def _without_a_title(event: dict[str, Any]) -> None:
+    del event["after"]["title"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", [_without_jobs, _without_a_title])
+async def test_a_row_leaves_search_when_its_newest_change_can_not_be_used(
+    damage: Callable[[dict[str, Any]], None], recorded_topic: ReadTopic
+) -> None:
+    insert, change = recorded_topic("pricing_rules-long-full")
+    event = json.loads(change.value or b"")
+    damage(event)
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+    processor = _processor(store)
+    await process_record(insert, processor=processor, consumer=consumer, dlq=dlq)
+
+    await process_record(
+        replace(change, value=json.dumps(event).encode()),
+        processor=processor,
+        consumer=consumer,
+        dlq=dlq,
+    )
+
+    stored, _ = store.index_canonical.await_args.args
+    marker = store.tombstone_canonical.await_args.args[0]
+    assert marker.chunk_id == stored["chunk_id"]
+    assert marker.document["validity"]["is_deleted"] is True
+    # It takes the place just before the change, so that the corrected change still fits.
+    assert marker.source_version == event["source"]["lsn"] - 1
+    dlq.publish.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_row_leaves_search_when_the_index_refuses_its_newest_change(
+    recorded_topic: ReadTopic,
+) -> None:
+    store, dlq = AsyncMock(), AsyncMock()
+    store.index_canonical.side_effect = RejectedDocumentError("failed to parse field [title]")
+    store.tombstone_canonical.side_effect = RejectedDocumentError("the key is too long as well")
+    _, change = recorded_topic("pricing_rules-long-full")
+
+    await process_record(change, processor=_processor(store), consumer=AsyncMock(), dlq=dlq)
+
+    store.tombstone_canonical.assert_awaited_once()
+    dlq.publish.assert_awaited_once_with(change, "failed to parse field [title]")
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_can_not_be_hidden_yet_is_left_to_be_read_again(
+    recorded_topic: ReadTopic,
+) -> None:
+    store, consumer, dlq = AsyncMock(), AsyncMock(), AsyncMock()
+    store.tombstone_canonical.side_effect = TransportError(503, "no_shard_available", {})
+    _, change = recorded_topic("pricing_rules-long-default")
+
+    with pytest.raises(TransportError):
+        await process_record(change, processor=_processor(store), consumer=consumer, dlq=dlq)
+
+    consumer.commit.assert_not_awaited()
+    dlq.publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_set_aside_message_keeps_its_bytes_and_says_why_and_where_it_came_from() -> None:
     producer = AsyncMock()
     message = replace(_message({}), value=b"\xff not json")

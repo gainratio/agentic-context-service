@@ -8,6 +8,7 @@
     "topic.prefix": "catalog",
     "schema.include.list": "public",
     "table.include.list": "public.pricing_rules",
+    "replica.identity.autoset.values": "public.pricing_rules:FULL",
     "plugin.name": "pgoutput",
     "slot.name": "agentic_context_catalog",
     "publication.autocreate.mode": "filtered",

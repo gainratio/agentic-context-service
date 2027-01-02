@@ -27,6 +27,8 @@ def recorded_topic() -> Callable[[str], list[RecordedMessage]]:
     the empty message that follows a delete, update SOCK-1, insert BOOT-1 again.
     `pricing_rules-deleted-during-snapshot` holds four: the first read of BOOT-1 and SOCK-1, then
     the delete of BOOT-1 made while that read was still running, and its empty message.
+    `pricing_rules-long-<replica identity>` holds two: insert LONG-1, which has a long text and two
+    jobs, then take the job `customer-support` off. The change has the text only with `full`.
     """
 
     def read(name: str) -> list[RecordedMessage]:

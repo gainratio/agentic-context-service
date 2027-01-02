@@ -24,7 +24,8 @@ versioning.
   subjects, tenants, teams, and entitlements. The stock entry point resolves each token to its own
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
 - `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
-  does this twice, and checks each time that search follows.
+  does this twice, and checks each time that search follows. It also takes a job off a row with a long
+  text and gives it back, and checks that the text is still whole.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
   Docker setup, the policies, the indexer, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
@@ -85,13 +86,6 @@ versioning.
   exposed.
 - The real-OpenSearch test waits for cluster readiness without passing a string `timeout` that
   the async OpenSearch client treated as a numeric HTTP timeout.
-
-### Known problems
-
-- When you change a row with a long text (more than about 2 KB), but not the text itself, search
-  gets `__debezium_unavailable_value` in place of the text. PostgreSQL doesn't send a long value
-  that hasn't changed. Until this is fixed, run `ALTER TABLE <table> REPLICA IDENTITY FULL;` once,
-  and change the row again.
 
 ## [0.1.1] - 2026-12-23
 

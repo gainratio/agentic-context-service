@@ -165,8 +165,9 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_initial_context", lambda: initial)
     monkeypatch.setattr(run_demo, "_update_source", lambda: "2")
     monkeypatch.setattr(run_demo, "_await_version", lambda _version: _result("NORTHSTAR-104", "2"))
-    delete_checks: list[bool] = []
-    monkeypatch.setattr(run_demo, "_verify_delete", lambda: delete_checks.append(True))
+    row_checks: list[str] = []
+    monkeypatch.setattr(run_demo, "_verify_long_text", lambda: row_checks.append("long text"))
+    monkeypatch.setattr(run_demo, "_verify_delete", lambda: row_checks.append("delete"))
     monkeypatch.setattr(run_demo, "_deny_restricted", lambda: "explicitly denied")
     monkeypatch.setattr(
         run_demo,
@@ -195,7 +196,7 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_memory", fake_await_memory)
 
     assert run_demo.main() == 0
-    assert delete_checks == [True]
+    assert row_checks == ["long text", "delete"]
     assert searched == ["mem-created"]
     assert "proposed, agent-derived, untrusted" in capsys.readouterr().out
 
@@ -313,11 +314,27 @@ class _TemporaryRow:
         self.found: list[dict[str, str]] = []
 
     def psql(self, sql: str) -> str:
-        if sql == run_demo.WRITE_TEMPORARY_RULE:
-            return self._write()
-        assert sql == run_demo.DELETE_TEMPORARY_RULE
+        statements = {
+            run_demo.WRITE_TEMPORARY_RULE: self._write,
+            run_demo.HIDE_TEMPORARY_RULE: self._hide,
+            run_demo.SHOW_TEMPORARY_RULE: self._show,
+            run_demo.DELETE_TEMPORARY_RULE: self._delete,
+        }
+        return statements[sql]()
+
+    def _delete(self) -> str:
         if self._fault != "a deleted row is still found":
             self.found = []
+        return ""
+
+    def _hide(self) -> str:
+        if self._fault != "a job taken off still finds the row":
+            self.found = []
+        return ""
+
+    def _show(self) -> str:
+        lost = self._fault == "a change to another column loses the text"
+        self.found = [{"text": "a stand-in" if lost else f"text {self.writes}"}]
         return ""
 
     def _write(self) -> str:
@@ -373,6 +390,26 @@ def test_the_delete_check_fails_when(fault: str, monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(TimeoutError):
         run_demo._verify_delete()
+
+
+def test_the_long_text_check_ends_with_the_row_in_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _TemporaryRow()
+    _plug_in(monkeypatch, row)
+
+    run_demo._verify_long_text()
+
+    assert row.found == [{"text": "text 1"}]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["a job taken off still finds the row", "a change to another column loses the text"],
+)
+def test_the_long_text_check_fails_when(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    _plug_in(monkeypatch, _TemporaryRow(fault))
+
+    with pytest.raises(TimeoutError):
+        run_demo._verify_long_text()
 
 
 def test_await_memory_gives_up_after_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:

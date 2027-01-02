@@ -93,6 +93,14 @@ def test_local_indexer_consumes_every_declared_showcase_cdc_topic() -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["connector.json", "fulfillment-connector.json"])
+def test_postgresql_sends_the_whole_row_of_exactly_the_tables_a_connector_reads(name: str) -> None:
+    connector = json.loads((ROOT / "connectors/postgres-debezium" / name).read_text())
+    tables = connector["table.include.list"].split(",")
+
+    assert connector["replica.identity.autoset.values"] == ",".join(f"{t}:FULL" for t in tables)
+
+
 def test_inward_layers_import_no_vendor_frameworks() -> None:
     forbidden = {
         "fastapi",

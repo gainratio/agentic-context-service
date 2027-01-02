@@ -43,7 +43,7 @@ WAYS_TO_ASK: dict[str, dict[str, Any]] = {
     "by words": {"mode": "lexical"},
     "by meaning": {"mode": "semantic"},
     "by both": {"mode": "hybrid"},
-    "by record id": {"metadata_filters": {"record_id": ("BOOT-1", "SOCK-1")}},
+    "by record id": {"metadata_filters": {"record_id": ("BOOT-1", "SOCK-1", "LONG-1")}},
 }
 
 
@@ -71,7 +71,7 @@ class RealIndex:
         """Return the texts that each way of asking gives back."""
         question = SearchRequest(
             tenant_id=TENANT,
-            text="When do boots and socks ship?",
+            text="Which rule says when boots and socks ship?",
             corpora=("pricing", "fulfillment"),
             classifications=("internal",),
             purpose=purpose,
@@ -179,16 +179,68 @@ async def test_a_row_deleted_during_the_first_snapshot_is_hidden(
 
 
 @pytest.mark.asyncio
-async def test_a_row_opensearch_refuses_is_set_aside_and_the_next_one_is_stored(
+async def test_a_row_opensearch_refuses_is_hidden_and_the_next_one_is_stored(
     index: RealIndex, recorded_topic: ReadTopic
 ) -> None:
-    insert_boot, insert_sock, *_ = recorded_topic("pricing_rules-default")
-    bad_date = re.sub(rb'"updated_at":"[^"]+"', b'"updated_at":"soon"', insert_boot.value or b"")
+    insert_boot, insert_sock, _, _, update_sock, _ = recorded_topic("pricing_rules-default")
+    bad_date = re.sub(rb'"updated_at":"[^"]+"', b'"updated_at":"soon"', update_sock.value or b"")
 
-    await index.deliver(replace(insert_boot, value=bad_date), insert_sock)
+    await index.deliver(insert_sock, replace(update_sock, value=bad_date), insert_boot)
 
-    assert await index.answers("pricing-analysis") == _every_way("Socks ship in three days.")
+    assert await index.answers("pricing-analysis") == _every_way("Boots ship in two days.")
     assert "source_updated_at" in index.dlq.publish.await_args.args[1]
+
+
+def _text_of(message: RecordedMessage) -> str:
+    return str(json.loads(message.value or b"")["after"]["content"])
+
+
+@pytest.mark.asyncio
+async def test_a_long_text_survives_a_change_that_takes_a_job_off(
+    index: RealIndex, recorded_topic: ReadTopic
+) -> None:
+    insert, take_a_job_off = recorded_topic("pricing_rules-long-full")
+    long_text = _text_of(insert)
+
+    await index.deliver(insert)
+    assert await index.answers("customer-support") == _every_way(long_text)
+
+    await index.deliver(take_a_job_off)
+    assert await index.answers("pricing-analysis") == _every_way(long_text)
+    assert await index.answers("customer-support") == _every_way()
+
+
+@pytest.mark.asyncio
+async def test_a_row_without_its_long_text_is_hidden_until_the_text_is_there(
+    index: RealIndex, recorded_topic: ReadTopic
+) -> None:
+    insert, take_a_job_off = recorded_topic("pricing_rules-long-default")
+    long_text = _text_of(insert)
+
+    await index.deliver(insert, take_a_job_off)
+    assert await index.answers("pricing-analysis") == _every_way()
+    assert await index.answers("customer-support") == _every_way()
+
+    whole = (take_a_job_off.value or b"").replace(
+        _text_of(take_a_job_off).encode(), long_text.encode()
+    )
+    await index.deliver(replace(take_a_job_off, value=whole))
+    assert await index.answers("pricing-analysis") == _every_way(long_text)
+    assert await index.answers("customer-support") == _every_way()
+
+
+@pytest.mark.asyncio
+async def test_a_copied_row_is_hidden_when_its_first_change_can_not_be_used(
+    index: RealIndex, recorded_topic: ReadTopic
+) -> None:
+    # Both have the same WAL position, as in the recorded delete during the first snapshot.
+    read_boot, *_ = recorded_topic("pricing_rules-deleted-during-snapshot")
+    first_change = (read_boot.value or b"").replace(b'"op":"r"', b'"op":"u"')
+    no_jobs = first_change.replace(b'["pricing-analysis"]', b"[]")
+
+    await index.deliver(read_boot, replace(read_boot, value=no_jobs))
+
+    assert await index.answers("pricing-analysis") == _every_way()
 
 
 @pytest.mark.asyncio

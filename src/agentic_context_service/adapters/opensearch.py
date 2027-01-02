@@ -180,8 +180,7 @@ class OpenSearchContextStore:
         with span("opensearch.index", {"context.family": "institutional"}):
             await self._canonical_write(
                 document=document,
-                tenant_id=tenant_id,
-                chunk_id=chunk_id,
+                document_id=self._id(tenant_id, chunk_id),
                 source_version=source_version,
                 refresh=refresh,
             )
@@ -192,13 +191,13 @@ class OpenSearchContextStore:
         *,
         refresh: Refresh = False,
     ) -> None:
-        """Replace a projection with a redacted canonical tombstone."""
+        """Replace a projection with a redacted canonical tombstone, which also wins a tie."""
         self._validate_identity(request.tenant_id, request.chunk_id, request.source_version)
         await self._canonical_write(
             document=request.document,
-            tenant_id=request.tenant_id,
-            chunk_id=request.chunk_id,
+            document_id=self._id(request.tenant_id, request.chunk_id),
             source_version=request.source_version,
+            version_type="external_gte",
             refresh=refresh,
         )
 
@@ -206,12 +205,11 @@ class OpenSearchContextStore:
         self,
         *,
         document: dict[str, Any],
-        tenant_id: str,
-        chunk_id: str,
+        document_id: str,
         source_version: int,
+        version_type: Literal["external", "external_gte"] = "external",
         refresh: Refresh,
     ) -> None:
-        document_id = self._id(tenant_id, chunk_id)
         try:
             await self._client.index(
                 index=self._institutional.write_alias,
@@ -219,7 +217,7 @@ class OpenSearchContextStore:
                 body=document,
                 require_alias=True,
                 version=source_version,
-                version_type="external",
+                version_type=version_type,
                 refresh=refresh,
             )
         except RequestError as error:

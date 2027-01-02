@@ -98,9 +98,20 @@ CREATE TABLE faq (
 SQL
 ```
 
-**2. Tell the service to copy it.** In `connectors/postgres-debezium/connector.json`, set
-`"table.include.list": "public.pricing_rules,public.faq"`. In `deploy/compose/docker-compose.yml`,
-add `,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`.
+**2. Tell the service to copy it.** In `deploy/compose/docker-compose.yml`, add
+`,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`. In
+`connectors/postgres-debezium/connector.json`, change these two lines:
+
+```json
+"table.include.list": "public.pricing_rules,public.faq",
+"replica.identity.autoset.values": "public.pricing_rules:FULL,public.faq:FULL",
+```
+
+The second line changes your database. When the connector starts, it runs
+`ALTER TABLE public.faq REPLICA IDENTITY FULL`, and the same for the other table. PostgreSQL then
+sends the whole row with every change. Otherwise it leaves out a long text that hasn't changed. The
+price is that it also writes the old row to its log. If the connector's database user doesn't own
+the table, ask the owner to run that command once.
 
 **3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
 list under `corpora_by_purpose`. Records from your own tables are in the group called `source`. The
@@ -137,8 +148,11 @@ Customers can return boots within 45 days.
 
 When you change a row, the new version is in search within seconds. That includes
 `allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
-it. Don't leave the list empty, though. An empty list is refused, and the old version stays in
-search. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
+it. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
+
+A change that can't be used, such as one that leaves the list empty, is refused. The record then
+leaves search until you correct the row, because its old version may allow what the new one forbids.
+[This command](operations.md#failure-playbooks) shows which changes were refused, and why.
 
 When you delete a row, it leaves search within seconds, and the index forgets its text. It keeps only
 the row's ID, its table, and when it was deleted, so that an older change that arrives late can't
