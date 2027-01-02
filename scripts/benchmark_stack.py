@@ -176,6 +176,8 @@ def _validate(response: httpx.Response) -> None:
     body = response.json()
     if not isinstance(body, dict) or not isinstance(body.get("results"), list):
         raise BenchmarkStackError("retrieval response did not match the public contract")
+    if not body["results"]:
+        raise BenchmarkStackError("retrieval found nothing, so its time says nothing")
 
 
 async def _seed(

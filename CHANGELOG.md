@@ -23,9 +23,17 @@ versioning.
 - Multi-assistant identity: `ACS_ASSISTANTS` accepts a JSON array of per-assistant bearer tokens,
   subjects, tenants, teams, and entitlements. The stock entry point resolves each token to its own
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
+- `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
+  does this twice, and checks each time that search follows.
 
 ### Changed
 
+- **`context.dlq` has a new format.** A message the indexer can't use is now kept there exactly as it
+  arrived. The Kafka header `reason` says what is wrong with it, and `origin` says where it was
+  (`topic/partition/offset`). Before, it was wrapped in a JSON object with `event` and `reason`. A
+  message that is already as large as Kafka allows leaves only the two headers.
+- `packages/contracts/jsonschema/canonical-document.schema.json` now says what is kept of a deleted
+  row: its key and when it was deleted, and none of its text.
 - The showcase workflow's check context is now `Showcase UI` (was `Chromium showcase proof`), so
   branch protection can require the workflow's user-facing name.
 - CI documentation records why this consumer does not add an advanced CodeQL workflow: every
@@ -37,6 +45,32 @@ versioning.
 
 ### Fixed
 
+- **A deleted row now leaves search, and the changes after it still arrive.** Deleting a row in the
+  source database used to leave its text searchable and stop every later update:
+  - Debezium sends an empty message after each delete. The indexer could not read it, and
+    restarted on it for ever.
+  - With PostgreSQL's default settings a delete carries only the row's key. The indexer refused it
+    as incomplete.
+  - With `REPLICA IDENTITY FULL`, OpenSearch refused the delete marker, because its vector was all
+    zeros.
+  - A row deleted while Debezium was still reading the table for the first time would have stayed.
+
+  Rows you deleted with an earlier version may still be in your index. To clear them, let the
+  indexer read everything Kafka still holds (seven days by default) once more, and press Ctrl-C when
+  they are gone:
+
+  ```sh
+  docker compose -f deploy/compose/docker-compose.yml run --rm \
+    -e ACS_KAFKA_GROUP_ID=reread-once indexer
+  ```
+- One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
+  The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down nothing is set
+  aside: the same message is read again until it works, as before.
+- A restored backup can be searched. `scripts/backup_restore.py` put back every document, but into an
+  index with other field types than `connectors/opensearch/index-template.json`, so every question
+  asked through the API found nothing.
+- The production-stack benchmark timed searches that found nothing, for the same reason. It now fails
+  when a search finds nothing, and `reports/performance-stack.*` has been measured again.
 - The optional `SentenceTransformerEmbedder` now loads its model once and serializes model
   encoding across concurrent requests. Concurrent lazy loads and concurrent `encode` calls from
   the API's thread pool could crash the server process, which the production-stack benchmark

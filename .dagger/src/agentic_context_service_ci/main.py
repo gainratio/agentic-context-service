@@ -238,7 +238,7 @@ def _stack_benchmark(source: dagger.Directory) -> dagger.Container:
                 "--warmup",
                 "2",
                 "--documents",
-                "10",
+                "20",
                 "--embedder",
                 "deterministic",
                 "--output-dir",
