@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -44,6 +45,8 @@ _MAX_DISCOUNT_PERCENT = 100
 _MAX_SHOWCASE_ID = 200
 _PIPELINE_VERSION = "retail-pricing.v1"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# How many rows' vectors to keep, for changes that leave the text alone. They take about 25 MB.
+_MAX_VECTORS = 2_000
 
 
 class IndexerStore(Protocol):
@@ -244,11 +247,12 @@ class IndexerProcessor:
     async def _vector(self, document: dict[str, Any]) -> tuple[float, ...]:
         """Embed the text, or reuse the last vector if the text has not changed."""
         document_id, content_hash = document["document_id"], document["lineage"]["content_hash"]
-        cached = self._vectors.get(document_id)
-        if cached is not None and cached[0] == content_hash:
-            return cached[1]
-        vector = await self._embedder.embed(document["content"])
-        self._vectors[document_id] = (content_hash, vector)
+        known_hash, vector = self._vectors.pop(document_id, ("", ()))
+        if known_hash != content_hash:
+            vector = await self._embedder.embed(document["content"])
+        self._vectors[document_id] = (content_hash, vector)  # The newest goes last.
+        if len(self._vectors) > _MAX_VECTORS:
+            del self._vectors[next(iter(self._vectors))]
         return vector
 
     def _document(self, source: NormalizedSource) -> dict[str, Any]:
@@ -518,7 +522,8 @@ async def run() -> None:
 
 
 def main() -> None:
-    asyncio.run(run())
+    with suppress(KeyboardInterrupt):  # Ctrl-C is how a replay is ended.
+        asyncio.run(run())
 
 
 if __name__ == "__main__":
