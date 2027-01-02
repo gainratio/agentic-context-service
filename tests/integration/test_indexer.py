@@ -38,7 +38,8 @@ RECORDED_TOPICS = (
     "fulfillment_rules-full",
 )
 # Stand-ins for whatever a broken or hostile producer could put in any one field.
-ODD_NUMBERS = (-1, 0, 10**20, 10**30, float("inf"))
+# Read as a time in milliseconds, 10**14 is valid and far in the future.
+ODD_NUMBERS = (-1, 0, 10**14, 10**20, 10**30, float("inf"))
 ODD_VALUES: tuple[object, ...] = (None, "", " ", "x", "\ud800", True, *ODD_NUMBERS, [], [None], {})
 
 
@@ -506,6 +507,16 @@ async def test_a_set_aside_message_keeps_its_bytes_and_says_why_and_where_it_cam
             ("origin", b"catalog.public.pricing_rules/0/42"),
         ],
     )
+
+
+@pytest.mark.asyncio
+async def test_a_reason_that_quotes_half_an_emoji_can_still_be_written() -> None:
+    producer = AsyncMock()
+
+    await KafkaDlqPublisher(producer, "context.dlq").publish(_message({}), "refused '\ud83d'")
+
+    headers = dict(producer.send_and_wait.await_args.kwargs["headers"])
+    assert headers["reason"] == b"refused '\\ud83d'"
 
 
 @pytest.mark.asyncio

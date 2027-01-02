@@ -575,7 +575,7 @@ class OpenSearchContextStore:
     @staticmethod
     def _validate_identity(tenant_id: str, document_id: str, source_version: int) -> None:
         if not tenant_id or not document_id:
-            raise RejectedDocumentError("tenant_id and document_id are required")
+            raise ValueError("tenant_id and document_id are required")
         if source_version < 1:
             raise RejectedDocumentError("source_version must be positive")
 

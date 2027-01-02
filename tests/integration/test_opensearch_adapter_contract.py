@@ -145,6 +145,14 @@ async def test_a_document_opensearch_refuses_is_reported_as_rejected(client: Any
 
 
 @pytest.mark.asyncio
+async def test_a_document_without_a_usable_version_is_reported_as_rejected(client: Any) -> None:
+    store = OpenSearchContextStore(client, index_prefix="acs-test")
+
+    with pytest.raises(RejectedDocumentError, match="source_version must be positive"):
+        await store.index_canonical(_document(), 0)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
     [
