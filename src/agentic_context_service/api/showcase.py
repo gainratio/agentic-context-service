@@ -13,7 +13,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from agentic_context_service.adapters.kafka import decode_json_object
 from agentic_context_service.application.showcase_cdc import ShowcaseCdcBundle
 from agentic_context_service.application.showcase_events import (
     ShowcaseEvent,
@@ -85,6 +84,7 @@ class KafkaShowcaseConsumer:
             group_id=self._group_id,
             enable_auto_commit=False,
             auto_offset_reset="earliest",
+            value_deserializer=json.loads,
         )
         await consumer.start()
         self._consumer = consumer
@@ -104,8 +104,7 @@ class KafkaShowcaseConsumer:
             raise RuntimeError("showcase Kafka consumer must start before consuming")
         async for message in consumer:
             with suppress(TypeError, ValueError):
-                payload = decode_json_object(message.value)
-                await self._registry.apply_cdc_bundle(ShowcaseCdcBundle.from_payload(payload))
+                await self._registry.apply_cdc_bundle(ShowcaseCdcBundle.from_payload(message.value))
             await consumer.commit()
 
 
