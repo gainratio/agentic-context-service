@@ -17,7 +17,7 @@ and sets aside everything that assistant may not see. Then it searches what is l
 a few short passages. Each one says which record it came from and how old it is. You run the
 service on your own machines.
 
-![The demo page. The pricing assistant asks for a discount limit and gets the 20% rule, with its source. The help desk assistant asks the same and gets the 15% sale. What was held back is listed.](docs/assets/live-demo.gif)
+![The demo page. The pricing assistant asks for a discount limit and gets the 20% rule, with its source. The help desk assistant asks the same and gets the 15% sale.](docs/assets/live-demo.gif)
 
 ## Try it
 
