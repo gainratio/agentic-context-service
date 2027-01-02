@@ -118,6 +118,7 @@ services:
   debezium-init:
     image: curlimages/curl:8.16.0
     depends_on:
+      # Not service_healthy: a wrong setting makes Debezium unhealthy, and this sends the right one.
       debezium: {condition: service_started}
     volumes:
       - ../../connectors/postgres-debezium/connector.json:/connector.json:ro
