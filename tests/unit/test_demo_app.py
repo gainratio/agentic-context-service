@@ -11,7 +11,8 @@ import pytest_asyncio
 
 from agentic_context_service.demo.app import create_demo_app
 
-POLICY_DATA = Path(__file__).parents[2] / "policies/context/data.json"
+ROOT = Path(__file__).parents[2]
+POLICY_DATA = ROOT / "policies/context/data.json"
 QUESTION = "What is the discount limit for NS-100?"
 PRICING = ["pricing", "product", "approved-decisions"]
 SUPPORT = ["product", "support", "approved-decisions"]
@@ -54,6 +55,19 @@ async def test_should_serve_the_page_when_a_browser_opens_the_root(
     assert page.status_code == 200
     assert "Offline demo" in page.text
     assert '<script src="app.js"' in page.text
+
+
+@pytest.mark.asyncio
+async def test_should_name_the_page_that_explains_the_full_version(
+    client: httpx.AsyncClient,
+) -> None:
+    # Given / When
+    page = await client.get("/demo/")
+    details = (await client.get("/demo/api/scenario")).json()["mode"]["details"]
+
+    # Then both point at a page that has that section
+    assert all("docs/ARCHITECTURE.md" in text for text in (page.text, details))
+    assert "\n## The local showcase\n" in (ROOT / "docs/ARCHITECTURE.md").read_text()
 
 
 @pytest.mark.asyncio

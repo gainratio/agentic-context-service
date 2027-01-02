@@ -3,7 +3,7 @@
 This takes you from a fresh clone to the browser demo, a green local build, and your first
 change. Every command here was run on macOS (Apple silicon) from a fresh clone of the branch on
 2026-10-15. Times are from that run, with uv and Playwright caches already warm; a first run on a
-new machine downloads Python 3.13, the packages, and Chromium, which takes a few minutes.
+new machine downloads Python (3.13 or newer), the packages, and Chromium, which takes a few minutes.
 
 ## 1. Prerequisites
 

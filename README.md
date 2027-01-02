@@ -30,7 +30,7 @@ cd agentic-context-service
 make demo
 ```
 
-The first run downloads about 200 MB, so it takes a minute or two. Then your browser opens
+The first run downloads about 85 MB. Then your browser opens
 http://127.0.0.1:8090/demo/. Press Ctrl+C to stop.
 
 You get a made-up shoe shop. Ask for the discount limit as the pricing assistant, and you see the
@@ -58,11 +58,13 @@ product.
 ## What it does not do
 
 - It is Beta, and not on PyPI. Install the current version from this repository.
-- It reads PostgreSQL. For files or other databases, you write the import.
+- It copies from PostgreSQL only, and only from tables with
+  [these nine columns](docs/ARCHITECTURE.md#use-your-own-data). For anything else, you write the
+  import.
 - It is not a chat app. It is the lookup your assistants call.
 - It has no single sign-on. Each assistant gets a fixed secret token, or you
   [plug in your own login](docs/ARCHITECTURE.md#security-and-trust-model).
-- It keeps a searchable copy of your data, so a change in your database shows up a moment later.
+- It searches its own copy of your data. New and changed rows show up there a moment later.
 - The Docker setup is for trying it on a laptop, not for production.
 - It sends nothing outside your machines
   [by default](docs/ARCHITECTURE.md#what-leaves-your-machines). But if your assistant runs on an AI

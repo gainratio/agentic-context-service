@@ -4,7 +4,7 @@ This page explains how Agentic Context Service works, how to call it from your o
 the full version in Docker, and what every setting does. If you haven't run the demo yet, start with
 the [README](../README.md#try-it). For a shorter tour, see the
 [five-minute architecture](architecture/README.md) or the
-[interactive architecture map](architecture/index.html).
+[interactive architecture map](architecture/index.html), which you open in your browser from a clone.
 
 ## The data path
 
@@ -255,7 +255,7 @@ What to know when you wire it into a real assistant:
 - **Each result carries its evidence.** `citation` names the source system, record, and version;
   `freshness` gives its age; `trust_class` says how much to trust it. Put these in the
   assistant's prompt so its answer can cite them.
-- **Refusals are explicit.** Every error body is
+- **Refusals are explicit.** Every refusal is
   `{"code": ..., "message": ..., "request_id": ..., "retryable": ...}`. `400 INVALID_REQUEST`
   means the body did not match the contract, `401 UNAUTHENTICATED` means the identity or
   signature failed, `403 POLICY_DENIED` means the assistant asked for something its job does not
@@ -264,8 +264,8 @@ What to know when you wire it into a real assistant:
 
 The [API contract](../packages/contracts/openapi.yaml) lists every route and field, and
 [API shape](#api-shape) below explains them. The service can also store
-and search assistant memory (`/v1/memories`). A test runs this exact file against the service,
-so the code and output above cannot drift.
+and search assistant memory (`/v1/memories`), but not in the offline demo. A test runs this exact
+file against the service, so the code and output above cannot drift.
 
 ## API shape
 
@@ -475,7 +475,9 @@ OTLP endpoint, which [`bootstrap.py`](../src/agentic_context_service/bootstrap.p
 
 ## What leaves your machines
 
-Nothing by default. The quickstart makes no network calls (the test suite blocks network access).
+Nothing by default. The offline demo makes no network calls (the test suite blocks network access).
+In the Docker version, OPA and Redpanda would normally contact their makers; the Compose file turns
+that off.
 Only if you switch the optional live AI mode on (`ACS_SHOWCASE_AGENT_MODE=deep`) do the demo task
 and the cited facts its two read-only lookup tools return go to the OpenRouter model you
 configure, with your own key.
@@ -499,8 +501,8 @@ visibility, execute business transactions, promote memory autonomously, or requi
 ## All the docs
 
 - **Understand it:** [five-minute version](architecture/README.md),
-  [interactive map](architecture/index.html), [full specification](specification.md), and
-  [design decisions](adr/).
+  [interactive map](architecture/index.html) (open it in your browser from a clone),
+  [full specification](specification.md), and [design decisions](adr/).
 - **Call it:** [API contract](../packages/contracts/openapi.yaml) and [examples](../examples/).
 - **Run it:** [operations](operations.md), [backup and recovery](backup-recovery.md), and the
   [threat model](threat-model/README.md).
