@@ -108,10 +108,11 @@ SQL
 ```
 
 The second line changes your database. When the connector starts, it runs
-`ALTER TABLE public.faq REPLICA IDENTITY FULL`, and the same for the other table. PostgreSQL then
-sends the whole row with every change. Otherwise it leaves out a long text that hasn't changed. The
-price is that it also writes the old row to its log. If the connector's database user doesn't own
-the table, the owner has to run that command once, and
+`ALTER TABLE public.faq REPLICA IDENTITY FULL` once, and the same for the other table. PostgreSQL
+then sends the whole row with every change. Otherwise it leaves out a long text that hasn't changed.
+The price is that it also writes the old row to its log. The command needs the table to itself for a
+moment: if a long query is reading it, other programs have to wait until that query ends. If the
+connector's database user doesn't own the table, the owner has to run that command once, and
 [one more](../connectors/postgres-debezium/README.md#if-the-connectors-user-doesnt-own-the-tables).
 
 **3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
