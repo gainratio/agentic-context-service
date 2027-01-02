@@ -35,6 +35,8 @@ versioning.
   arrived. The Kafka header `reason` says what is wrong with it, and `origin` says where it was
   (`topic/partition/offset`). Before, it was wrapped in a JSON object with `event` and `reason`. A
   message that is already as large as Kafka allows leaves only the two headers.
+- The indexer keeps the vectors of the last 2,000 rows it has seen. Before, it kept every one, so it
+  needed more and more memory.
 - `packages/contracts/jsonschema/canonical-document.schema.json` now says what is kept of a deleted
   row: its key and when it was deleted, and none of its text.
 - The showcase workflow's check context is now `Showcase UI` (was `Chromium showcase proof`), so
@@ -58,14 +60,16 @@ versioning.
     zeros.
   - A row deleted while Debezium was still reading the table for the first time would have stayed.
 
-  Rows you deleted with an earlier version may still be in your index. To clear them, let the
-  indexer read everything Kafka still holds (seven days by default) once more, and press Ctrl-C when
-  they are gone:
+  Rows you deleted with an earlier version may still be in your index. To clear them, run `make up`
+  to start the new version. Then let the indexer read everything Kafka still holds (seven days by
+  default) once more, and press Ctrl-C when they are gone:
 
   ```sh
   docker compose -f deploy/compose/docker-compose.yml run --rm \
     -e ACS_KAFKA_GROUP_ID=reread-once indexer
   ```
+- After you take a new version of the code, `make up` now builds and starts it. Before, it went on
+  with the old one.
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
   The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
   can't be written to, nothing is set aside: the same message is read again until it works, as
