@@ -25,7 +25,8 @@ versioning.
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
 - `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
   does this twice, and checks each time that search follows. It also takes a job off a row with a long
-  text and gives it back, and checks that the text is still whole.
+  text and gives it back, and checks that the text is still whole. At the end it kills PostgreSQL,
+  and checks that a later change still arrives.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
   Docker setup, the policies, the indexer, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
@@ -80,6 +81,11 @@ versioning.
   than about 2 KB out of a change that doesn't touch it. Search then held
   `__debezium_unavailable_value` in place of the text. [Here is how to find such records and get their
   text back](docs/operations.md#failure-playbooks).
+- **Copying goes on after PostgreSQL or your computer was restarted.** Debezium gives up when
+  PostgreSQL is away for more than about ten seconds. From then on nothing was copied from that
+  database, Docker still said "healthy", and `make up` didn't help. The Docker stack now starts
+  Debezium's failed task again by itself, and calls Debezium unhealthy until it runs. If you run Kafka
+  Connect yourself, [here is what to watch](docs/operations.md#failure-playbooks).
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
   The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
   can't be written to, nothing is set aside: the same message is read again until it works, as

@@ -34,6 +34,19 @@ dependency error. Do not bypass policy. Restore OPA/bundle and verify deny/allow
 checkpoint, and source freshness endpoint. Never manually advance a checkpoint. Replay only after
 the write path is healthy.
 
+**PostgreSQL or the computer was restarted:** Debezium gives up when PostgreSQL is away for more than
+about ten seconds, and nothing is copied until
+[its connector is restarted](https://debezium.io/documentation/reference/3.2/connectors/postgresql.html#postgresql-becomes-unavailable).
+In the Docker version, the service `debezium-restart` does that within about 30 seconds after
+PostgreSQL is back. Until then `docker compose ps` calls Debezium unhealthy.
+
+If you run Kafka Connect yourself, watch the `state` of each task in
+`GET /connectors/<name>/status`. When it says `FAILED`, this starts it again:
+
+```bash
+curl -X POST 'http://localhost:8083/connectors/agentic-context-retail/restart?includeTasks=true&onlyFailed=true'
+```
+
 **DLQ:** the Kafka topic `context.dlq` keeps each message the indexer couldn't use, exactly as it
 arrived. The header `reason` says what is wrong with it, and `origin` says where it was
 (`topic/partition/offset`). The record has left search, because its old version may allow what the

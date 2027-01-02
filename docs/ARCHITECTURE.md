@@ -433,7 +433,8 @@ make stack-demo
 The deterministic `demo-retail` story (the demo brand is called `NORTHSTAR`) shows:
 
 1. hybrid-ranked pricing context with citations;
-2. a PostgreSQL update, a delete, and a re-insert flowing through real CDC;
+2. a PostgreSQL update, a delete, a re-insert, and a change after PostgreSQL was killed, all flowing
+   through real CDC;
 3. the new source version and freshness becoming searchable;
 4. a denied or filtered unauthorized persona;
 5. session memory retrieved later as non-authoritative context;

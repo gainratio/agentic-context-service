@@ -168,6 +168,7 @@ def test_main_proves_created_memory_is_searchable(
     row_checks: list[str] = []
     monkeypatch.setattr(run_demo, "_verify_long_text", lambda: row_checks.append("long text"))
     monkeypatch.setattr(run_demo, "_verify_delete", lambda: row_checks.append("delete"))
+    monkeypatch.setattr(run_demo, "_verify_database_restart", lambda: row_checks.append("restart"))
     monkeypatch.setattr(run_demo, "_deny_restricted", lambda: "explicitly denied")
     monkeypatch.setattr(
         run_demo,
@@ -196,7 +197,7 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_memory", fake_await_memory)
 
     assert run_demo.main() == 0
-    assert row_checks == ["long text", "delete"]
+    assert row_checks == ["long text", "delete", "restart"]
     assert searched == ["mem-created"]
     assert "proposed, agent-derived, untrusted" in capsys.readouterr().out
 
@@ -410,6 +411,70 @@ def test_the_long_text_check_fails_when(fault: str, monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(TimeoutError):
         run_demo._verify_long_text()
+
+
+class _Stack:
+    """PostgreSQL and Debezium as Docker shows them, with at most one fault."""
+
+    def __init__(self, fault: str | None = None) -> None:
+        self._fault = fault
+        self.postgres_runs = True
+        self.looks = 0  # How often Docker was asked about Debezium while PostgreSQL was away.
+
+    def compose(self, *arguments: str) -> str:
+        if arguments == ("ps", "debezium"):
+            return f"debezium-1   Up 5 minutes ({self._health()})"
+        self.postgres_runs = {"kill": False, "up": True}[arguments[0]]
+        assert arguments[-1] == "postgres"
+        return ""
+
+    def _health(self) -> str:
+        assert not self.postgres_runs
+        self.looks += 1
+        gave_up = self.looks > 2 and self._fault != "Docker calls Debezium healthy all the time"
+        return "unhealthy" if gave_up else "healthy"
+
+    def change(self) -> str:
+        assert self.postgres_runs
+        return "3"
+
+    def await_change(self, version: str, seconds: float) -> None:
+        assert (version, seconds) == ("3", 120)  # Debezium may be started again only after 30 s.
+        if self._fault == "nothing is copied any more":
+            raise TimeoutError(f"CDC source version {version} was not visible")
+
+
+def _plug_in_stack(monkeypatch: pytest.MonkeyPatch, stack: _Stack) -> None:
+    clock = itertools.count(0.0, 10.0)
+    monkeypatch.setattr(run_demo, "_compose", stack.compose)
+    monkeypatch.setattr(run_demo, "_update_source", stack.change)
+    monkeypatch.setattr(run_demo, "_await_version", stack.await_change)
+    monkeypatch.setattr(run_demo.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(run_demo.time, "sleep", lambda _seconds: None)
+
+
+def test_the_restart_check_waits_until_debezium_has_given_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack = _Stack()
+    _plug_in_stack(monkeypatch, stack)
+
+    run_demo._verify_database_restart()
+
+    assert stack.looks == 3
+    assert stack.postgres_runs
+
+
+@pytest.mark.parametrize(
+    "fault", ["Docker calls Debezium healthy all the time", "nothing is copied any more"]
+)
+def test_the_restart_check_fails_when(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    stack = _Stack(fault)
+    _plug_in_stack(monkeypatch, stack)
+
+    with pytest.raises(TimeoutError):
+        run_demo._verify_database_restart()
+    assert stack.postgres_runs
 
 
 def test_await_memory_gives_up_after_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:

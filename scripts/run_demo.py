@@ -9,6 +9,7 @@ import subprocess  # nosec B404
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -67,6 +68,17 @@ HEADERS = {
 }
 
 
+def _wait_for[T](attempt: Callable[[], T | None], failure: str, seconds: float = 60) -> T:
+    """Try once a second until the answer is not empty, false, or None."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        answer = attempt()
+        if answer:
+            return answer
+        time.sleep(1)
+    raise TimeoutError(f"{failure} within {seconds} seconds")
+
+
 def _docker() -> str:
     executable = shutil.which("docker")
     if executable is None:
@@ -122,33 +134,21 @@ def _retrieval(record_id: str = TARGET_RECORD_ID) -> dict[str, object]:
     }
 
 
-def _psql(sql: str) -> str:
-    # Fixed argv and SQL over synthetic local data; no shell expansion is used.
+def _compose(*arguments: str) -> str:
+    # Fixed arguments for the local stack; no shell expansion is used.
     result = subprocess.run(  # nosec B603
-        [
-            _docker(),
-            "compose",
-            "-f",
-            str(COMPOSE),
-            "exec",
-            "-T",
-            "postgres",
-            "psql",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-U",
-            "context",
-            "-d",
-            "context",
-            "-qAt",
-            "-c",
-            sql,
-        ],
+        [_docker(), "compose", "-f", str(COMPOSE), *arguments],
         check=True,
         capture_output=True,
         text=True,
     )
     return result.stdout.strip()
+
+
+def _psql(sql: str) -> str:
+    """Run fixed SQL over synthetic local data."""
+    options = ("-v", "ON_ERROR_STOP=1", "-U", "context", "-d", "context", "-qAt")
+    return _compose("exec", "-T", "postgres", "psql", *options, "-c", sql)
 
 
 def _update_source() -> str:
@@ -181,15 +181,27 @@ def _verify_delete() -> None:
         _await_version(_update_source())
 
 
+def _verify_database_restart() -> None:
+    """Kill PostgreSQL until Debezium gives up. Once it is back, a change must still arrive."""
+    _compose("kill", "postgres")
+    try:
+        _wait_for(
+            lambda: "(unhealthy)" in _compose("ps", "debezium"),
+            "PostgreSQL was killed, and Docker did not call Debezium unhealthy",
+            seconds=120,
+        )
+    finally:
+        _compose("up", "--detach", "--wait", "postgres")
+    _await_version(_update_source(), seconds=120)
+
+
 def _await_temporary_rule(texts: list[str]) -> None:
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
+    def attempt() -> bool:
         response = _request("/v1/context:retrieve", _retrieval(TEMPORARY_RECORD_ID))
-        if _texts(response) == texts:
-            return
-        time.sleep(1)
+        return _texts(response) == texts
+
     expected = [f"{text[:60]}..." for text in texts]
-    raise TimeoutError(f"{TEMPORARY_RECORD_ID} did not return {expected} within 60 seconds")
+    _wait_for(attempt, f"{TEMPORARY_RECORD_ID} did not return {expected}")
 
 
 def _texts(response: dict[str, object]) -> list[object]:
@@ -199,14 +211,12 @@ def _texts(response: dict[str, object]) -> list[object]:
     return [result["text"] for result in results]
 
 
-def _await_version(version: str) -> dict[str, object]:
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
+def _await_version(version: str, seconds: float = 60) -> dict[str, object]:
+    def attempt() -> dict[str, object] | None:
         response = _request("/v1/context:retrieve", _retrieval())
-        if _has_citation(response, TARGET_RECORD_ID, version):
-            return response
-        time.sleep(1)
-    raise TimeoutError(f"CDC source version {version} was not visible within 60 seconds")
+        return response if _has_citation(response, TARGET_RECORD_ID, version) else None
+
+    return _wait_for(attempt, f"CDC source version {version} was not visible", seconds)
 
 
 def _has_citation(response: dict[str, object], record_id: str, version: str) -> bool:
@@ -229,13 +239,11 @@ def _has_initial_context(response: dict[str, object]) -> bool:
 
 
 def _await_initial_context() -> dict[str, object]:
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
+    def attempt() -> dict[str, object] | None:
         response = _try_initial_retrieval()
-        if response is not None and _has_initial_context(response):
-            return response
-        time.sleep(1)
-    raise TimeoutError("initial hybrid retrieval lacked cited, ranked fresh context")
+        return response if response and _has_initial_context(response) else None
+
+    return _wait_for(attempt, "initial hybrid retrieval lacked cited, ranked fresh context")
 
 
 def _try_initial_retrieval() -> dict[str, object] | None:
@@ -359,21 +367,18 @@ def _memory() -> dict[str, object]:
 
 
 def _await_memory(memory_id: str) -> dict[str, object]:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        response = _request(
-            "/v1/memories:search",
-            {
-                "query": MEMORY_TEXT,
-                "memory_types": ["working"],
-                "namespace": _memory_namespace(),
-                "result_limit": 10,
-            },
-        )
-        if _has_memory(response, memory_id):
-            return response
-        time.sleep(1)
-    raise TimeoutError(f"created memory {memory_id} was not searchable within 30 seconds")
+    question = {
+        "query": MEMORY_TEXT,
+        "memory_types": ["working"],
+        "namespace": _memory_namespace(),
+        "result_limit": 10,
+    }
+
+    def attempt() -> dict[str, object] | None:
+        response = _request("/v1/memories:search", question)
+        return response if _has_memory(response, memory_id) else None
+
+    return _wait_for(attempt, f"created memory {memory_id} was not searchable", seconds=30)
 
 
 def _has_memory(response: dict[str, object], memory_id: str) -> bool:
@@ -427,6 +432,9 @@ def _run_showcase() -> None:
     print("4/8 Permissions: without the job the row was hidden; with it, its long text was whole")
     _verify_delete()
     print("4/8 Deletes: the row left search; a later change and a re-insert still arrived")
+    print("4/8 Restart: killing PostgreSQL until Debezium gives up; this takes about a minute")
+    _verify_database_restart()
+    print("4/8 Restart: PostgreSQL is back, and a later change still arrived")
     print(f"5/8 Authorization: restricted corpus {_deny_restricted()} before ranking")
     _create_and_verify_memory()
     print("7/8 Evidence: inspect Prometheus at http://localhost:9090 and collector logs")
