@@ -26,18 +26,24 @@ ALTER TABLE fulfillment_rules
     ALTER COLUMN address_hold SET NOT NULL,
     ALTER COLUMN risk_hold SET NOT NULL;
 
--- An existing local volume predates the synthetic fulfillment scenario. Normalize only its fixed
--- showcase record so the deliberate start action has a safe, visible happy path.
-UPDATE fulfillment_rules
-SET title = 'Fulfillment promise for NORTHSTAR-104',
-    content = 'SKU NORTHSTAR-104 has capacity for its current fulfillment promise.',
-    classification = 'internal',
-    allowed_purposes = ARRAY['fulfillment-analysis'],
-    available_to_promise = 8,
-    carrier_cutoff_open = true,
-    address_hold = false,
-    risk_hold = false
-WHERE sku = 'NORTHSTAR-104';
+-- An existing local volume may lack the showcase page's one record, or hold an older form of it.
+INSERT INTO fulfillment_rules (
+    sku, brand, market, title, content, classification, allowed_purposes, available_to_promise,
+    carrier_cutoff_open, address_hold, risk_hold, source_version, updated_at
+) VALUES (
+    'DEMO-104', 'DEMO', 'US', 'Fulfillment promise for DEMO-104',
+    'SKU DEMO-104 has capacity for its current fulfillment promise.',
+    'internal', ARRAY['fulfillment-analysis'], 8, true, false, false, 1, now()
+)
+ON CONFLICT (sku) DO UPDATE SET
+    title = EXCLUDED.title,
+    content = EXCLUDED.content,
+    classification = EXCLUDED.classification,
+    allowed_purposes = EXCLUDED.allowed_purposes,
+    available_to_promise = EXCLUDED.available_to_promise,
+    carrier_cutoff_open = EXCLUDED.carrier_cutoff_open,
+    address_hold = EXCLUDED.address_hold,
+    risk_hold = EXCLUDED.risk_hold;
 
 CREATE TABLE IF NOT EXISTS showcase_runs (
     run_id TEXT PRIMARY KEY,

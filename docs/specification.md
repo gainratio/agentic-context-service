@@ -220,8 +220,8 @@ indices, retention, access, scaling, and production risk boundaries.
 ## 16. OSS product shape and ten-minute showcase
 
 Public boundaries are versioned OpenAPI, CDC JSON Schema plus connector conformance, and internal
-ports with OpenSearch as the first adapter. The synthetic `demo-retail` / `NORTHSTAR` scenario uses
-no enterprise or customer data. A reviewer observes eight steps:
+ports with OpenSearch as the first adapter. The synthetic `demo-retail` scenario uses no enterprise
+or customer data. A reviewer observes eight steps:
 
 1. Start PostgreSQL, Redpanda, Debezium, OpenSearch, OPA, indexer, API, and telemetry.
 2. Retrieve hybrid-ranked, cited retail-pricing context.

@@ -50,17 +50,17 @@ class _Tools:
         self.calls: list[str] = []
 
     async def reserve_inventory(self, sku: str, quantity: int) -> None:
-        assert (sku, quantity) == ("NORTHSTAR-104", 1)
+        assert (sku, quantity) == ("DEMO-104", 1)
         self.calls.append("reserve_inventory")
 
     async def reserve_carrier(self, sku: str, quantity: int) -> None:
-        assert (sku, quantity) == ("NORTHSTAR-104", 1)
+        assert (sku, quantity) == ("DEMO-104", 1)
         self.calls.append("reserve_carrier")
         if self.fail_carrier:
             raise RuntimeError("carrier unavailable")
 
     async def release_inventory(self, sku: str, quantity: int) -> None:
-        assert (sku, quantity) == ("NORTHSTAR-104", 1)
+        assert (sku, quantity) == ("DEMO-104", 1)
         self.calls.append("release_inventory")
         if self.fail_release:
             raise RuntimeError("inventory unavailable")
@@ -77,7 +77,7 @@ def _bundle() -> ShowcaseCdcBundle:
     return ShowcaseCdcBundle(
         run_id="run-1",
         correlation_id="showcase:run-1",
-        source=ShowcaseSourceVersion("fulfillment", "NORTHSTAR-104", 4),
+        source=ShowcaseSourceVersion("fulfillment", "DEMO-104", 4),
         event_id="event-1",
         document_id="doc-1",
         cdc_occurred_at=timestamp,
@@ -88,7 +88,7 @@ def _bundle() -> ShowcaseCdcBundle:
 def _response(**fact_changes: object) -> dict[str, Any]:
     fact = {
         "kind": "fulfillment_promise.v1",
-        "sku": "NORTHSTAR-104",
+        "sku": "DEMO-104",
         "available_to_promise": 8,
         "carrier_cutoff_open": True,
         "address_hold": False,
@@ -100,7 +100,7 @@ def _response(**fact_changes: object) -> dict[str, Any]:
         "results": [
             {
                 "source_facts": fact,
-                "citation": {"source_system": "fulfillment", "record_id": "NORTHSTAR-104"},
+                "citation": {"source_system": "fulfillment", "record_id": "DEMO-104"},
                 "freshness": {"age_seconds": 2},
             }
         ]
@@ -163,7 +163,7 @@ async def test_processor_stops_at_human_approval_before_reservations() -> None:
 
     assert service.calls[0][0] == "context.retrieve"
     assert service.calls[0][1]["purpose"] == "fulfillment-analysis"
-    assert service.calls[0][1]["filters"]["record_id"] == ["NORTHSTAR-104"]
+    assert service.calls[0][1]["filters"]["record_id"] == ["DEMO-104"]
     assert pending is not None
     assert tools.calls == []
     assert [event.kind for event in ledger.snapshot().events][-4:] == [
@@ -234,9 +234,9 @@ async def test_processor_records_a_failed_compensation_when_release_fails() -> N
 async def test_demo_tools_are_no_op_and_never_require_business_credentials() -> None:
     tools = DemoReservationTools()
 
-    await tools.reserve_inventory("NORTHSTAR-104", 1)
-    await tools.reserve_carrier("NORTHSTAR-104", 1)
-    await tools.release_inventory("NORTHSTAR-104", 1)
+    await tools.reserve_inventory("DEMO-104", 1)
+    await tools.reserve_carrier("DEMO-104", 1)
+    await tools.release_inventory("DEMO-104", 1)
 
 
 @pytest.mark.asyncio
@@ -303,7 +303,7 @@ async def test_deep_provider_limits_the_agent_to_two_read_only_governed_tools() 
     class _Agent:
         async def run(self, task: str, **kwargs: object) -> _Result:
             del kwargs
-            assert "NORTHSTAR-104" in task
+            assert "DEMO-104" in task
             tools = cast(tuple[Any, ...], captured["tools"])
             for tool in tools:
                 await tool()

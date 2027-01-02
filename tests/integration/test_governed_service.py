@@ -271,7 +271,7 @@ async def test_canonical_hit_returns_complete_public_evidence(
                 "trust_class": "source-derived",
                 "source_facts": {
                     "kind": "retail_pricing_rule.v1",
-                    "sku": "NORTHSTAR-104",
+                    "sku": "DEMO-104",
                     "max_discount_percent": 20,
                     "source_version": 7,
                 },
@@ -362,7 +362,7 @@ async def test_retrieval_enforces_freshness_token_and_candidate_budgets(
     payload = {
         "query": "pricing",
         "corpora": ("pricing",),
-        "filters": {"brand": ("NORTHSTAR",), "market": ("US",)},
+        "filters": {"brand": ("DEMO",), "market": ("US",)},
         "retrieval": {
             "mode": "hybrid",
             "candidate_limit": 3,
@@ -385,7 +385,7 @@ async def test_retrieval_enforces_freshness_token_and_candidate_budgets(
     request = store.search.await_args.args[0]
     assert request.candidate_limit == 3
     assert request.mode == "hybrid"
-    assert request.metadata_filters == {"brand": ("NORTHSTAR",), "market": ("US",)}
+    assert request.metadata_filters == {"brand": ("DEMO",), "market": ("US",)}
 
 
 @pytest.mark.asyncio

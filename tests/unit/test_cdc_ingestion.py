@@ -164,10 +164,10 @@ def test_tenant_scoped_versions_and_tombstones_cannot_interfere() -> None:
     store = InMemoryContextStore()
     ingestor = CdcIngestor(store)
     tenant_a = document(tenant_id="demo-retail")
-    tenant_b = document(tenant_id="NORTHSTAR")
+    tenant_b = document(tenant_id="DEMO")
     ingestor.ingest(event(tenant_id="demo-retail"), tenant_a)
     ingestor.ingest(
-        event(event_id="evt-b", tenant_id="NORTHSTAR"),
+        event(event_id="evt-b", tenant_id="DEMO"),
         replace(tenant_b, lineage=replace(tenant_b.lineage, event_id="evt-b")),
     )
 
@@ -182,4 +182,4 @@ def test_tenant_scoped_versions_and_tombstones_cannot_interfere() -> None:
 
     assert disposition is IngestDisposition.APPLIED
     assert store.get("demo-retail", "chunk-42").validity.is_deleted
-    assert not store.get("NORTHSTAR", "chunk-42").validity.is_deleted
+    assert not store.get("DEMO", "chunk-42").validity.is_deleted

@@ -319,7 +319,7 @@ Content-Type: application/json
 {
   "query": "Why did item NS-100 miss its pricing target?",
   "corpora": ["pricing", "product", "approved-decisions"],
-  "filters": {"brand": ["NORTHSTAR"], "market": ["US"]},
+  "filters": {"brand": ["DEMO"], "market": ["US"]},
   "retrieval": {
     "mode": "hybrid",
     "candidate_limit": 100,
@@ -440,7 +440,7 @@ make seed
 make stack-demo
 ```
 
-The deterministic `demo-retail` story (the demo brand is called `NORTHSTAR`) shows:
+The deterministic `demo-retail` story shows:
 
 1. hybrid-ranked pricing context with citations;
 2. a PostgreSQL update, a delete, a re-insert, and a change after PostgreSQL was killed, all flowing

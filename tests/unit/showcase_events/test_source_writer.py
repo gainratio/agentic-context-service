@@ -27,7 +27,7 @@ async def test_writer_starts_only_the_fixed_fulfillment_promise_source() -> None
 
     assert store.calls == [("demo-fulfillment-001", "showcase:demo-fulfillment-001")]
     assert receipt.source.system == "fulfillment"
-    assert receipt.source.record_id == "NORTHSTAR-104"
+    assert receipt.source.record_id == "DEMO-104"
     assert receipt.source.version == 12
 
 

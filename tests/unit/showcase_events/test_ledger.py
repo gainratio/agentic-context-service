@@ -19,7 +19,7 @@ NOW = datetime(2026, 9, 19, 12, tzinfo=UTC)
 
 
 def source(version: int = 1) -> ShowcaseSourceVersion:
-    return ShowcaseSourceVersion(system="catalog", record_id="NORTHSTAR-104", version=version)
+    return ShowcaseSourceVersion(system="catalog", record_id="DEMO-104", version=version)
 
 
 def record_source_change(
@@ -29,7 +29,7 @@ def record_source_change(
         kind=ShowcaseEventKind.SOURCE_CHANGED,
         status=ShowcaseEventStatus.CHANGED,
         timestamp=timestamp,
-        correlation_id="change-NORTHSTAR-104-v1",
+        correlation_id="change-DEMO-104-v1",
         source=source(version),
         details={"operation": "update", "field_count": 2},
     )
@@ -41,7 +41,7 @@ def project_source(ledger: ShowcaseEventLedger, version: int = 1) -> None:
         kind=ShowcaseEventKind.CDC_RECEIVED,
         status=ShowcaseEventStatus.RECEIVED,
         timestamp=NOW + timedelta(seconds=1),
-        correlation_id="change-NORTHSTAR-104-v1",
+        correlation_id="change-DEMO-104-v1",
         source=source(version),
         details={"event_id": "dbz-1", "replay": False},
     )
@@ -49,9 +49,9 @@ def project_source(ledger: ShowcaseEventLedger, version: int = 1) -> None:
         kind=ShowcaseEventKind.PROJECTION_APPLIED,
         status=ShowcaseEventStatus.APPLIED,
         timestamp=NOW + timedelta(seconds=2),
-        correlation_id="change-NORTHSTAR-104-v1",
+        correlation_id="change-DEMO-104-v1",
         source=source(version),
-        details={"document_id": "pricing-NORTHSTAR-104", "index_alias": "context-read"},
+        details={"document_id": "pricing-DEMO-104", "index_alias": "context-read"},
     )
 
 
@@ -108,16 +108,16 @@ def test_ledger_enforces_a_source_change_cdc_projection_chain_and_version_correl
             kind=ShowcaseEventKind.PROJECTION_APPLIED,
             status=ShowcaseEventStatus.APPLIED,
             timestamp=NOW + timedelta(seconds=1),
-            correlation_id="change-NORTHSTAR-104-v1",
+            correlation_id="change-DEMO-104-v1",
             source=source(),
-            details={"document_id": "pricing-NORTHSTAR-104"},
+            details={"document_id": "pricing-DEMO-104"},
         )
 
     ledger.record(
         kind=ShowcaseEventKind.CDC_RECEIVED,
         status=ShowcaseEventStatus.RECEIVED,
         timestamp=NOW + timedelta(seconds=1),
-        correlation_id="change-NORTHSTAR-104-v1",
+        correlation_id="change-DEMO-104-v1",
         source=source(),
         details={"event_id": "dbz-1"},
     )
@@ -125,9 +125,9 @@ def test_ledger_enforces_a_source_change_cdc_projection_chain_and_version_correl
         kind=ShowcaseEventKind.PROJECTION_APPLIED,
         status=ShowcaseEventStatus.APPLIED,
         timestamp=NOW + timedelta(seconds=2),
-        correlation_id="change-NORTHSTAR-104-v1",
+        correlation_id="change-DEMO-104-v1",
         source=source(),
-        details={"document_id": "pricing-NORTHSTAR-104"},
+        details={"document_id": "pricing-DEMO-104"},
     )
     with pytest.raises(ValueError, match="strictly newer"):
         record_source_change(ledger, timestamp=NOW + timedelta(seconds=3))

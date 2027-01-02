@@ -11,7 +11,7 @@ def _bundle() -> ShowcaseCdcBundle:
     return ShowcaseCdcBundle(
         run_id="demo-fulfillment-001",
         correlation_id="showcase:demo-fulfillment-001",
-        source=ShowcaseSourceVersion(system="fulfillment", record_id="NORTHSTAR-104", version=8),
+        source=ShowcaseSourceVersion(system="fulfillment", record_id="DEMO-104", version=8),
         event_id="evt_123",
         document_id="doc_123",
         cdc_occurred_at=changed_at,

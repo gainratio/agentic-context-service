@@ -23,13 +23,13 @@ workflow = _workflow()
 
 
 def _request() -> object:
-    return workflow.FulfillmentRequest(run_id="run-1", sku="NORTHSTAR-104", quantity=2)
+    return workflow.FulfillmentRequest(run_id="run-1", sku="DEMO-104", quantity=2)
 
 
 def _evidence(**changes: object) -> object:
     values = {
-        "source": workflow.CitedSource(system="fulfillment", record_id="NORTHSTAR-104", version=4),
-        "sku": "NORTHSTAR-104",
+        "source": workflow.CitedSource(system="fulfillment", record_id="DEMO-104", version=4),
+        "sku": "DEMO-104",
         "available_to_promise": 8,
         "carrier_cutoff_open": True,
         "address_hold": False,
@@ -48,23 +48,23 @@ class Tools:
         self.carrier_fails = carrier_fails
 
     async def reserve_inventory(self, sku: str, quantity: int) -> None:
-        assert (sku, quantity) == ("NORTHSTAR-104", 2)
+        assert (sku, quantity) == ("DEMO-104", 2)
         self.calls.append("reserve_inventory")
 
     async def reserve_carrier(self, sku: str, quantity: int) -> None:
-        assert (sku, quantity) == ("NORTHSTAR-104", 2)
+        assert (sku, quantity) == ("DEMO-104", 2)
         self.calls.append("reserve_carrier")
         if self.carrier_fails:
             raise RuntimeError("carrier unavailable")
 
     async def release_inventory(self, sku: str, quantity: int) -> None:
-        assert (sku, quantity) == ("NORTHSTAR-104", 2)
+        assert (sku, quantity) == ("DEMO-104", 2)
         self.calls.append("release_inventory")
 
 
 class _FakeAgent:
     async def run(self, task: str) -> object:
-        assert task == "Propose a fulfillment decision for NORTHSTAR-104 x 2."
+        assert task == "Propose a fulfillment decision for DEMO-104 x 2."
         return type(
             "Result",
             (),
@@ -153,9 +153,9 @@ async def test_live_provider_exposes_only_two_redacted_read_only_tools(
     ]
     assert await tools[0]() == {
         "source_system": "fulfillment",
-        "record_id": "NORTHSTAR-104",
+        "record_id": "DEMO-104",
         "source_version": 4,
-        "sku": "NORTHSTAR-104",
+        "sku": "DEMO-104",
         "available_to_promise": 8,
         "carrier_cutoff_open": True,
         "address_hold": False,

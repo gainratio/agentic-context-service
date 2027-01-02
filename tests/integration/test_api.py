@@ -76,7 +76,7 @@ def _showcase_bundle() -> ShowcaseCdcBundle:
     return ShowcaseCdcBundle(
         run_id="demo-retail-001",
         correlation_id="showcase:demo-retail-001",
-        source=ShowcaseSourceVersion(system="fulfillment", record_id="NORTHSTAR-104", version=2),
+        source=ShowcaseSourceVersion(system="fulfillment", record_id="DEMO-104", version=2),
         event_id="evt_showcase_1",
         document_id="doc_showcase_1",
         cdc_occurred_at=occurred_at,
@@ -168,7 +168,7 @@ async def test_showcase_exposes_only_redacted_observation_and_local_controls() -
     assert command.json()["accepted"] == "start"
     assert command.json()["source"] == {
         "system": "fulfillment",
-        "record_id": "NORTHSTAR-104",
+        "record_id": "DEMO-104",
         "source_version": 3,
     }
     assert "prompt" not in str(snapshot.json()).lower()

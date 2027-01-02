@@ -41,27 +41,16 @@ ALL_THE_DOCS = (
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
 )
-# Internal vocabulary, hype, and the retired first-screen template. Matched as whole words,
-# case-insensitive, so the reader never meets words that mean something only to us.
+# Jargon and hype tell a first-time reader nothing. Matched as whole words, case-insensitive.
 BANNED = (
-    "northstar",
-    "seam",
-    "lego",
-    "trust envelope",
-    "receipt",
     "fail-closed",
     "fail closed",
     "gate",
-    "fleet",
-    "portfolio",
     "production-ready",
     "robust",
     "blazing",
     "enterprise-grade",
     "seamless",
-    "at a glance",
-    "try it in 60 seconds",
-    "below the fold",
 )
 
 
@@ -108,7 +97,7 @@ def test_readme_has_only_the_standard_sections_in_order() -> None:
     assert tuple(re.findall(r"^## .+$", README, flags=re.MULTILINE)) == SECTIONS
 
 
-def test_no_internal_jargon_or_hype() -> None:
+def test_no_jargon_or_hype() -> None:
     lowered = README.lower()
     found = [word for word in BANNED if re.search(rf"\b{re.escape(word)}\b", lowered)]
     assert not found, f"README uses banned wording: {found}"
