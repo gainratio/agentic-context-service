@@ -260,7 +260,9 @@ async def test_a_copied_row_is_hidden_when_its_first_change_can_not_be_used(
     no_jobs = first_change.replace(b'["pricing-analysis"]', b"[]")
 
     await index.deliver(read_boot, replace(read_boot, value=no_jobs))
+    assert await index.answers("pricing-analysis") == _every_way()
 
+    await index.deliver(read_boot)  # As when all messages are read again.
     assert await index.answers("pricing-analysis") == _every_way()
 
 

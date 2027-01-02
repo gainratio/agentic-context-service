@@ -600,13 +600,20 @@ async def test_a_change_without_its_long_text_is_set_aside_with_the_way_to_repai
 
 
 @pytest.mark.asyncio
-async def test_a_list_of_jobs_that_was_not_sent_is_not_taken_for_a_job(
-    recorded_topic: ReadTopic,
+@pytest.mark.parametrize(
+    ("column", "stand_in"),
+    [
+        ("title", "__debezium_unavailable_value"),
+        ("allowed_purposes", ["__debezium_unavailable_value"]),
+    ],
+)
+async def test_a_stand_in_is_never_taken_for_the_value(
+    column: str, stand_in: object, recorded_topic: ReadTopic
 ) -> None:
     event = json.loads(recorded_topic("pricing_rules-long-shipped")[1].value or b"")
-    event["after"]["allowed_purposes"] = ["__debezium_unavailable_value"]
+    event["after"][column] = stand_in
 
-    with pytest.raises(UnusableMessageError, match="allowed_purposes"):
+    with pytest.raises(UnusableMessageError, match=f"did not send {column},"):
         await _processor(AsyncMock()).process(event)
 
 

@@ -64,7 +64,8 @@ curl -X POST 'http://localhost:8083/connectors/agentic-context-retail/restart?in
 arrived. The header `reason` says what is wrong with it, and `origin` says where it was
 (`topic/partition/offset`). The record has left search, because its old version may allow what the
 refused one forbids. Correct the row in the source database, and it is copied again. This lists the
-row and the reason of each refused change. It knows no such topic until something has been refused:
+row and the reason of each refused change. If none has been refused yet, it answers
+`UNKNOWN_TOPIC_OR_PARTITION`:
 
 ```bash
 docker compose -f deploy/compose/docker-compose.yml exec redpanda \
