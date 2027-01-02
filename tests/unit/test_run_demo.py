@@ -167,6 +167,7 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_version", lambda _version: _result("NORTHSTAR-104", "2"))
     row_checks: list[str] = []
     monkeypatch.setattr(run_demo, "_verify_long_text", lambda: row_checks.append("long text"))
+    monkeypatch.setattr(run_demo, "_verify_outgrown_row", lambda: row_checks.append("too large"))
     monkeypatch.setattr(run_demo, "_verify_delete", lambda: row_checks.append("delete"))
     monkeypatch.setattr(run_demo, "_deny_restricted", lambda: "explicitly denied")
     monkeypatch.setattr(
@@ -196,7 +197,7 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch.setattr(run_demo, "_await_memory", fake_await_memory)
 
     assert run_demo.main() == 0
-    assert row_checks == ["long text", "delete"]
+    assert row_checks == ["long text", "too large", "delete"]
     assert searched == ["mem-created"]
     assert "proposed, agent-derived, untrusted" in capsys.readouterr().out
 
@@ -318,6 +319,7 @@ class _TemporaryRow:
             run_demo.WRITE_TEMPORARY_RULE: self._write,
             run_demo.HIDE_TEMPORARY_RULE: self._hide,
             run_demo.SHOW_TEMPORARY_RULE: self._show,
+            run_demo.OUTGROW_TEMPORARY_RULE: self._outgrow,
             run_demo.DELETE_TEMPORARY_RULE: self._delete,
         }
         return statements[sql]()
@@ -335,6 +337,11 @@ class _TemporaryRow:
     def _show(self) -> str:
         lost = self._fault == "a change to another column loses the text"
         self.found = [{"text": "a stand-in" if lost else f"text {self.writes}"}]
+        return ""
+
+    def _outgrow(self) -> str:
+        if self._fault != "a row too large to send is still found":
+            self.found = []
         return ""
 
     def _write(self) -> str:
@@ -410,6 +417,27 @@ def test_the_long_text_check_fails_when(fault: str, monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(TimeoutError):
         run_demo._verify_long_text()
+
+
+def test_the_check_of_a_row_too_large_to_send_ends_with_the_row_hidden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = _TemporaryRow()
+    _plug_in(monkeypatch, row)
+
+    run_demo._verify_outgrown_row()
+
+    assert row.writes == 1
+    assert row.found == []
+
+
+def test_that_check_fails_when_the_old_version_is_still_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _plug_in(monkeypatch, _TemporaryRow("a row too large to send is still found"))
+
+    with pytest.raises(TimeoutError):
+        run_demo._verify_outgrown_row()
 
 
 def test_await_memory_gives_up_after_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:

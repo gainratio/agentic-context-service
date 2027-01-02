@@ -25,7 +25,8 @@ versioning.
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
 - `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
   does this twice, and checks each time that search follows. It also takes a job off a row with a long
-  text and gives it back, and checks that the text is still whole.
+  text and gives it back, and checks that the text is still whole. Then it takes the job off while
+  the text grows to more than 1 MB, and checks that the row leaves search.
 - CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
   Docker setup, the policies, the code in `src`, or the demo. No check had ever started PostgreSQL,
   Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
@@ -40,8 +41,10 @@ versioning.
   although the new one may forbid what it allows. Once you correct the row, it is back.
 - **The connectors now change a setting of the tables they read.** They run
   `ALTER TABLE … REPLICA IDENTITY FULL`, so that PostgreSQL sends the whole row with every change. If
-  you added a table of your own, name it in `replica.identity.autoset.values` too, as
-  [the guide](docs/ARCHITECTURE.md#use-your-own-data) shows.
+  other programs use your table all the time, run that command yourself first, at a quiet moment, as
+  [the guide](docs/ARCHITECTURE.md#use-your-own-data) says.
+- **A row whose `content` has more than 128,000 characters is refused.** It was in search before,
+  but no answer could hold it.
 - Debezium's messages no longer hold the row as it was before a change (`before`).
 - The indexer keeps the vectors of the last 2,000 rows it has seen. Before, it kept every one, so it
   needed more and more memory.
@@ -75,7 +78,7 @@ versioning.
 
   ```sh
   make down
-  git pull
+  git pull --autostash
   make up
   docker compose -f deploy/compose/docker-compose.yml run --rm \
     -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
@@ -84,6 +87,10 @@ versioning.
   than about 2 KB out of a change that doesn't touch it. Search then held
   `__debezium_unavailable_value` in place of the text. [Here is how to find such records and get their
   text back](docs/operations.md#failure-playbooks).
+- **A row that outgrows a Kafka message, 1 MB, no longer stays in search as it was.** Debezium
+  dropped such a change, and only its log said so. If the same change took a job off the row,
+  assistants with that job still found the old version. Now Debezium cuts a long text, and the row
+  leaves search. [One limit remains](docs/operations.md#failure-playbooks).
 - After you take a new version of the code, `make up` now builds and starts it. Before, it went on
   with the old one.
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.

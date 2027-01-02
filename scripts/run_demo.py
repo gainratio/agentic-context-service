@@ -49,6 +49,12 @@ SHOW_TEMPORARY_RULE = """
 UPDATE pricing_rules SET allowed_purposes = ARRAY['pricing-analysis']
 WHERE sku = 'NORTHSTAR-TEMPORARY';
 """
+# The new text doesn't fit into a Kafka message, 1 MB.
+OUTGROW_TEMPORARY_RULE = """
+UPDATE pricing_rules
+SET content = repeat('Too long. ', 150000), allowed_purposes = ARRAY['customer-support']
+WHERE sku = 'NORTHSTAR-TEMPORARY';
+"""
 DELETE_TEMPORARY_RULE = "DELETE FROM pricing_rules WHERE sku = 'NORTHSTAR-TEMPORARY';"
 MEMORY_TEXT = "Prefer margin deltas as percentages."
 MEMORY_TTL = timedelta(days=1)
@@ -170,6 +176,13 @@ def _verify_long_text() -> None:
     _await_temporary_rule([])
     _psql(SHOW_TEMPORARY_RULE)
     _await_temporary_rule([text])
+
+
+def _verify_outgrown_row() -> None:
+    """Take a job off a row that gets too large to send. Its old version must not stay."""
+    _await_temporary_rule([_psql(WRITE_TEMPORARY_RULE)])
+    _psql(OUTGROW_TEMPORARY_RULE)
+    _await_temporary_rule([])
 
 
 def _verify_delete() -> None:
@@ -425,6 +438,8 @@ def _run_showcase() -> None:
     print(f"4/8 CDC visibility: {json.dumps(_await_version(_update_source()), sort_keys=True)}")
     _verify_long_text()
     print("4/8 Permissions: without the job the row was hidden; with it, its long text was whole")
+    _verify_outgrown_row()
+    print("4/8 Too large: a row that outgrew a Kafka message left search")
     _verify_delete()
     print("4/8 Deletes: the row left search; a later change and a re-insert still arrived")
     print(f"5/8 Authorization: restricted corpus {_deny_restricted()} before ranking")

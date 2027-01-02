@@ -19,9 +19,12 @@ down --volumes` yourself; this destructive action is deliberately not hidden in 
 
 ```bash
 make down
-git pull
+git pull --autostash
 make up
 ```
+
+`--autostash` keeps what you have changed yourself, for example to add a table of your own. Without
+it, Git can refuse the new version, and `make up` then starts the old one.
 
 `make up` builds the new version, and your data stays. Don't skip `make down`: Debezium can hang when
 the services around it are replaced while it runs. If you come from 0.1.1 or earlier and have deleted
@@ -58,11 +61,21 @@ docker compose -f deploy/compose/docker-compose.yml exec redpanda \
   rpk topic consume context.dlq --offset :end --format '%k %h{%k: %v  }\n'
 ```
 
-**A change that is not in `context.dlq` either:** Debezium can't send a row of more than 1 MB. It
-skips that change, and search keeps the version before it. Only its log says so:
+**A change that is not in `context.dlq` either:** Debezium can't send more than 1 MB at once. It
+cuts each long text to fit, but a row with several of them, or with a very long list, can still be
+too large. Debezium then skips the change, and search keeps the version before it. Only its log says
+so, and it doesn't name the row:
 
 ```bash
 docker compose -f deploy/compose/docker-compose.yml logs debezium | grep RecordTooLarge
+```
+
+This lists the rows that may be too large. Make such a row smaller, or delete it to take it out of
+search:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml exec postgres psql -U context -d context \
+  -c 'SELECT sku FROM pricing_rules WHERE octet_length(pricing_rules::text) > 1000000'
 ```
 
 **A text that reads `__debezium_unavailable_value`:** version 0.1.1 and earlier could put this in
