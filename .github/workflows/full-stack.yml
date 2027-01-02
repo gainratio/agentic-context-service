@@ -10,8 +10,7 @@ on:
       - policies/**
       - scripts/run_demo.py
       - scripts/seed_demo.py
-      - src/agentic_context_service/adapters/**
-      - src/agentic_context_service/indexer.py
+      - src/**
       - uv.lock
   schedule: [{cron: "41 8 * * 3"}]
   workflow_dispatch: null

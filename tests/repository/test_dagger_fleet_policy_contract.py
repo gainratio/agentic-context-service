@@ -242,7 +242,7 @@ def test_full_stack_runs_the_documented_commands_on_a_docker_of_its_own() -> Non
 def test_every_path_that_starts_the_full_stack_check_exists() -> None:
     workflow = (WORKFLOWS / "full-stack.yml").read_text()
     paths = re.findall(r"^ {6}- (\S+)$", workflow, flags=re.MULTILINE)
-    assert "src/agentic_context_service/indexer.py" in paths
+    assert "src/**" in paths
     assert not [path for path in paths if not any(ROOT.glob(path))]
 
 
