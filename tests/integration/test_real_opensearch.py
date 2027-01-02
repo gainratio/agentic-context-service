@@ -137,6 +137,17 @@ async def test_a_program_that_starts_again_keeps_what_the_index_holds(
 
 
 @pytest.mark.asyncio
+async def test_a_program_starts_again_while_the_disk_is_nearly_full(index: RealIndex) -> None:
+    """OpenSearch then refuses to make any index, even one that is there."""
+    no_new_index = "cluster.blocks.create_index"
+    await index.client.cluster.put_settings(body={"transient": {no_new_index: True}})
+    try:
+        await index.store.ensure_schema()
+    finally:
+        await index.client.cluster.put_settings(body={"transient": {no_new_index: None}})
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("replica_identity", ["default", "full"])
 @pytest.mark.parametrize("source", ["pricing", "fulfillment"])
 async def test_a_deleted_row_is_hidden_and_every_later_change_still_arrives(

@@ -8,7 +8,12 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from opensearchpy.exceptions import ConflictError, RequestError, TransportError
+from opensearchpy.exceptions import (
+    AuthorizationException,
+    ConflictError,
+    RequestError,
+    TransportError,
+)
 from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 
 from agentic_context_service.adapters.opensearch import (
@@ -27,7 +32,9 @@ CANONICAL_TEMPLATE = (
 
 @pytest.fixture
 def client() -> Any:
-    return AsyncMock()
+    fake = AsyncMock()
+    fake.indices.exists.return_value = False
+    return fake
 
 
 @pytest.mark.asyncio
@@ -43,13 +50,14 @@ async def test_schema_bootstrap_is_explicit(client: Any) -> None:
     assert client.indices.create.await_count == 3
     create = client.indices.create.await_args_list[0].kwargs
     assert create["index"] == "acs-test-institutional-v1-000001"
-    assert create["body"]["aliases"]["acs-test-institutional-write"]["is_write_index"] is True
     assert "dynamic" in create["body"]["mappings"]
+    client.indices.put_alias.assert_any_call(
+        index=create["index"], name="acs-test-institutional-write", body={"is_write_index": True}
+    )
 
 
 @pytest.mark.asyncio
 async def test_an_index_that_another_program_made_a_moment_ago_is_used(client: Any) -> None:
-    client.indices.exists.return_value = False
     client.indices.create.side_effect = _refusal(
         "resource_already_exists_exception", "index [acs-test-evidence-v1-000001] already exists"
     )
@@ -61,8 +69,18 @@ async def test_an_index_that_another_program_made_a_moment_ago_is_used(client: A
 
 
 @pytest.mark.asyncio
+async def test_a_program_starts_again_while_the_disk_is_nearly_full(client: Any) -> None:
+    """OpenSearch then refuses to make any index, even one that is there."""
+    client.indices.exists.return_value = True
+    client.indices.create.side_effect = AuthorizationException(
+        403, "index_create_block_exception", {}
+    )
+
+    await OpenSearchContextStore(client, index_prefix="acs-test").ensure_schema()
+
+
+@pytest.mark.asyncio
 async def test_any_other_refusal_to_create_an_index_stops_the_start(client: Any) -> None:
-    client.indices.exists.return_value = False
     client.indices.create.side_effect = _refusal(
         "validation_exception", "this action would add [1] shards, but this cluster has [1000]"
     )
@@ -156,26 +174,36 @@ async def test_a_replay_is_recognised_although_the_index_rounds_its_vector(clien
     await store.index_canonical(_document(content_vector=[0.1]), 7)
 
 
-def _refusal(error_type: str, reason: str) -> RequestError:
+def _refusal(error_type: str, reason: str, cause: str = "") -> RequestError:
     """Build a refusal as OpenSearch 3.8.0 words it."""
-    return RequestError(400, error_type, {"error": {"type": error_type, "reason": reason}})
+    error: dict[str, Any] = {"type": error_type, "reason": reason}
+    if cause:
+        error["caused_by"] = {"reason": cause}
+    return RequestError(400, error_type, {"error": error})
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("error_type", "reason"),
+    "refusal",
     [
-        ("mapper_parsing_exception", "failed to parse field [title] of type [text] in document"),
-        ("illegal_argument_exception", "Document contains at least one immense term in field"),
+        _refusal(
+            "mapper_parsing_exception",
+            "failed to parse field [title] of type [text] in document with id '1'",
+            "Can't get text on a START_OBJECT at 1:77",
+        ),
+        _refusal(
+            "illegal_argument_exception", "Document contains at least one immense term in field"
+        ),
     ],
+    ids=["a value it can't read", "a word that is too long"],
 )
 async def test_a_document_opensearch_refuses_is_reported_as_rejected(
-    client: Any, error_type: str, reason: str
+    client: Any, refusal: RequestError
 ) -> None:
-    client.index.side_effect = _refusal(error_type, reason)
+    client.index.side_effect = refusal
     store = OpenSearchContextStore(client, index_prefix="acs-test")
 
-    with pytest.raises(RejectedDocumentError, match=error_type):
+    with pytest.raises(RejectedDocumentError, match=refusal.error):
         await store.index_canonical(_document(), 7)
 
 
@@ -201,6 +229,17 @@ async def test_a_document_without_a_usable_version_is_reported_as_rejected(clien
             "strict_dynamic_mapping_exception",
             "mapping set to strict, dynamic introduction of [title] within [_doc] is not allowed",
         ),
+        _refusal(
+            "mapper_parsing_exception",
+            "failed to parse field [content_vector] of type [knn_vector] in document with id '1'",
+            "Parsing the created knn vector fields prior to indexing has failed as the circuit"
+            " breaker triggered.",
+        ),
+        _refusal(
+            "mapper_parsing_exception",
+            "failed to parse field [content_vector] of type [knn_vector] in document with id '1'",
+            "Vector dimension mismatch. Expected: 768, Given: 384",
+        ),
     ],
     ids=[
         "unreachable",
@@ -210,6 +249,8 @@ async def test_a_document_without_a_usable_version_is_reported_as_rejected(clien
         "no index to write to",
         "pipeline gone",
         "field unknown to the index",
+        "no memory for vectors",
+        "index for vectors of another size",
     ],
 )
 async def test_a_failure_of_the_cluster_is_not_blamed_on_the_document(

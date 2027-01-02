@@ -22,9 +22,11 @@ _MAX_CANDIDATES = 500
 _NOT_FOUND = 404
 _CONFLICT = 409
 _ALREADY_EXISTS = "resource_already_exists_exception"
-# How OpenSearch begins a refusal (HTTP 400) that is about the index, not the document. It ends when
-# an operator repairs the index, so the document has to wait.
+# How OpenSearch begins a refusal (HTTP 400) that is about the index, not the document. The same
+# document is accepted once the index is in order again, so it has to wait.
 _INDEX_FAULTS = (
+    "Parsing the created knn vector fields prior to indexing has failed",  # Its memory is full.
+    "Vector dimension mismatch",
     "closed",
     "mapping set to strict",
     "no write index is defined",
@@ -390,21 +392,24 @@ class OpenSearchContextStore:
         )
 
     async def _provision(self, family: _IndexFamily) -> None:
-        """Make the index, or go on with the one that an earlier or a faster start has made."""
         await self._client.indices.put_index_template(
             name=family.template_name,
             body=self._template(family),
         )
-        aliases = {family.read_alias: {}, family.write_alias: {"is_write_index": True}}
+        # While its disk is nearly full, OpenSearch refuses to make even an index that is there.
+        if not await self._client.indices.exists(index=family.physical):
+            await self._create(family)
+        await self._ensure_aliases(family)
+
+    async def _create(self, family: _IndexFamily) -> None:
+        """Make the index, unless another program has made it a moment ago."""
         try:
             await self._client.indices.create(
-                index=family.physical,
-                body={"mappings": family.mappings, "aliases": aliases},
+                index=family.physical, body={"mappings": family.mappings}
             )
         except RequestError as error:
             if error.error != _ALREADY_EXISTS:
                 raise
-            await self._ensure_aliases(family)
 
     async def _ensure_aliases(self, family: _IndexFamily) -> None:
         await self._client.indices.put_alias(index=family.physical, name=family.read_alias)
@@ -745,7 +750,7 @@ def _is_version_conflict(error: Exception) -> bool:
 def _blames_document(error: RequestError) -> bool:
     """Whether OpenSearch itself refused the document. A proxy's answer says nothing about it."""
     match error.info:
-        case {"error": {"reason": reason}}:
+        case {"error": {"caused_by": {"reason": reason}} | {"reason": reason}}:
             return not str(reason).startswith(_INDEX_FAULTS)
     return False
 
