@@ -99,7 +99,8 @@ class NormalizedSource:
     record_id: str
     source_version: int
     ordering_version: int
-    occurred_at: str
+    changed_at: str  # In the database.
+    read_at: str  # By Debezium, which may have been away.
 
 
 class CdcNormalizer:
@@ -135,7 +136,8 @@ class CdcNormalizer:
             # A deleted row has no version of its own, so its WAL position stands in.
             source_version=ordering_version,
             ordering_version=ordering_version,
-            occurred_at=_occurred_at(event),
+            changed_at=_time(source),
+            read_at=_time(event),
         )
 
     @staticmethod
@@ -315,7 +317,7 @@ class IndexerProcessor:
             "relationships": [],
             "validity": {
                 "source_updated_at": str(row["updated_at"]),
-                "indexed_at": source.occurred_at,
+                "indexed_at": source.read_at,
                 "valid_from": str(row["updated_at"]),
                 "valid_to": None,
                 "is_deleted": False,
@@ -393,16 +395,17 @@ def _delete_marker(source: NormalizedSource) -> dict[str, Any]:
     """Say when a record was deleted. Nothing it said is kept."""
     return {
         "validity": {
-            "indexed_at": source.occurred_at,
-            "valid_to": source.occurred_at,
+            "indexed_at": source.read_at,
+            "valid_to": source.changed_at,
             "is_deleted": True,
         },
         "lineage": {"event_id": _event_id(source), "pipeline_version": _PIPELINE_VERSION},
     }
 
 
-def _occurred_at(event: Mapping[str, Any]) -> str:
-    timestamp = event.get("ts_ms")
+def _time(stamped: Mapping[str, Any]) -> str:
+    """Return the time of an event, or of the change in the database that it is about."""
+    timestamp = stamped.get("ts_ms")
     if not isinstance(timestamp, int):
         raise ValueError("Debezium ts_ms is required")
     return (_EPOCH + timedelta(milliseconds=timestamp)).isoformat()
@@ -475,7 +478,7 @@ def _showcase_bundle(source: NormalizedSource, document_id: str) -> ShowcaseCdcB
     correlation_id = source.record.get("showcase_correlation_id")
     if run_id is None and correlation_id is None:
         return None
-    occurred_at = datetime.fromisoformat(source.occurred_at)
+    occurred_at = datetime.fromisoformat(source.read_at)
     return ShowcaseCdcBundle(
         run_id=_showcase_id(run_id, "showcase_run_id"),
         correlation_id=_showcase_id(correlation_id, "showcase_correlation_id"),
