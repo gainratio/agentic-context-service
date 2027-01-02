@@ -179,8 +179,15 @@ async def test_showcase_consumer_projects_safe_bundles_and_skips_invalid_payload
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     topic = "context.showcase.events"
-    bundle = json.dumps(_showcase_bundle().payload()).encode()
-    values = (None, b"not json", b'{"unexpected": "payload"}', bundle)
+    bundle = _showcase_bundle().payload()
+    year_zero = bundle | {"cdc_occurred_at": "0001-01-01T00:00:00+01:00"}
+    values = (
+        None,
+        b"not json",
+        b'{"unexpected": "payload"}',
+        json.dumps(year_zero).encode(),
+        json.dumps(bundle).encode(),
+    )
     fake = FakeKafkaConsumer(RecordedMessage(topic, 0, None, value) for value in values)
     monkeypatch.setitem(sys.modules, "aiokafka", SimpleNamespace(AIOKafkaConsumer=fake.connect))
     registry = ShowcaseRegistry()

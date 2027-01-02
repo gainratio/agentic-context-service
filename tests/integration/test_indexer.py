@@ -16,6 +16,7 @@ from opensearchpy.exceptions import TransportError
 
 from agentic_context_service import indexer
 from agentic_context_service.adapters.embedding import DeterministicEmbedder
+from agentic_context_service.adapters.kafka import UnusableMessageError
 from agentic_context_service.adapters.opensearch import (
     OpenSearchContextStore,
     RejectedDocumentError,
@@ -78,6 +79,14 @@ def _processor(store: IndexerStore, embedder: AsyncMock | None = None) -> Indexe
     return IndexerProcessor(
         store=store, normalizer=CdcNormalizer(tenant_id="demo-retail"), embedder=embedder
     )
+
+
+class _TooLarge(Exception):
+    """Stands in for aiokafka's MessageSizeTooLargeError."""
+
+
+def _dlq(producer: AsyncMock) -> KafkaDlqPublisher:
+    return KafkaDlqPublisher(producer, "context.dlq", too_large=_TooLarge)
 
 
 @pytest.mark.asyncio
@@ -400,6 +409,19 @@ async def test_a_message_that_can_never_be_applied_is_set_aside_with_the_reason(
     consumer.commit.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_a_row_nested_too_deeply_to_read_is_set_aside() -> None:
+    nested = "[" * 100_000 + "]" * 100_000
+    value = json.dumps(_debezium_event()).replace('"Promotional floor"', nested).encode()
+    message = replace(_message({}), value=value)
+    consumer, dlq = AsyncMock(), AsyncMock()
+
+    await process_record(message, processor=_processor(AsyncMock()), consumer=consumer, dlq=dlq)
+
+    dlq.publish.assert_awaited_once()
+    consumer.commit.assert_awaited_once()
+
+
 def _damaged(event: dict[str, Any]) -> Iterator[bytes]:
     """Yield the event with one field at a time missing, then holding each odd value."""
     for part in ("source", "before", "after", None):
@@ -424,11 +446,23 @@ async def test_no_damaged_message_can_stop_the_worker(name: str, recorded_topic:
             replace(messages[0], value=value),
             processor=_processor(OpenSearchContextStore(AsyncMock())),
             consumer=consumer,
-            dlq=KafkaDlqPublisher(producer, "context.dlq"),
+            dlq=_dlq(producer),
             showcase_publisher=KafkaShowcasePublisher(producer, "context.showcase.events"),
         )
 
     assert consumer.commit.await_count == len(values)
+
+
+@pytest.mark.asyncio
+async def test_a_showcase_id_too_long_to_publish_is_refused_before_anything_is_stored() -> None:
+    event = _debezium_event()
+    event["after"] |= {"showcase_run_id": "x" * 201, "showcase_correlation_id": "showcase:x"}
+    store = AsyncMock()
+
+    with pytest.raises(UnusableMessageError, match="showcase_run_id must be"):
+        await _processor(store).process(event)
+
+    store.index_canonical.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -496,7 +530,7 @@ async def test_a_set_aside_message_keeps_its_bytes_and_says_why_and_where_it_cam
     producer = AsyncMock()
     message = replace(_message({}), value=b"\xff not json")
 
-    await KafkaDlqPublisher(producer, "context.dlq").publish(message, "not a JSON object")
+    await _dlq(producer).publish(message, "not a JSON object")
 
     producer.send_and_wait.assert_awaited_once_with(
         "context.dlq",
@@ -510,10 +544,27 @@ async def test_a_set_aside_message_keeps_its_bytes_and_says_why_and_where_it_cam
 
 
 @pytest.mark.asyncio
+async def test_a_message_too_large_to_set_aside_leaves_its_reason_and_origin() -> None:
+    producer = AsyncMock()
+    producer.send_and_wait.side_effect = [_TooLarge("1048698 bytes"), None]
+
+    await _dlq(producer).publish(_message({}), "not a JSON object")
+
+    producer.send_and_wait.assert_awaited_with(
+        "context.dlq",
+        value=b"",
+        headers=[
+            ("reason", b"not a JSON object"),
+            ("origin", b"catalog.public.pricing_rules/0/42"),
+        ],
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_reason_that_quotes_half_an_emoji_can_still_be_written() -> None:
     producer = AsyncMock()
 
-    await KafkaDlqPublisher(producer, "context.dlq").publish(_message({}), "refused '\ud83d'")
+    await _dlq(producer).publish(_message({}), "refused '\ud83d'")
 
     headers = dict(producer.send_and_wait.await_args.kwargs["headers"])
     assert headers["reason"] == b"refused '\\ud83d'"
@@ -527,7 +578,9 @@ async def test_the_worker_reads_past_a_delete_and_past_bytes_that_are_not_json(
     messages = [*recorded[:4], replace(recorded[0], value=b"not json"), *recorded[4:]]
     consumer, producer, client = FakeKafkaConsumer(messages), AsyncMock(), AsyncMock()
     kafka = SimpleNamespace(
-        AIOKafkaConsumer=consumer.connect, AIOKafkaProducer=lambda **_: producer
+        AIOKafkaConsumer=consumer.connect,
+        AIOKafkaProducer=lambda **_: producer,
+        errors=SimpleNamespace(MessageSizeTooLargeError=_TooLarge),
     )
     monkeypatch.setitem(sys.modules, "aiokafka", kafka)
     monkeypatch.setattr(indexer, "AsyncOpenSearch", lambda **_: client)

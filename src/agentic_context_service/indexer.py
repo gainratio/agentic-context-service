@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from importlib import import_module
 from typing import Any, Protocol
@@ -39,6 +40,8 @@ from agentic_context_service.domain.ids import (
 
 _MAX_DLQ_REASON = 2_000
 _MAX_DISCOUNT_PERCENT = 100
+# Well above the longest id a showcase run can have, and far below what Kafka takes.
+_MAX_SHOWCASE_ID = 200
 _PIPELINE_VERSION = "retail-pricing.v1"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -200,7 +203,7 @@ class IndexerProcessor:
             source = self._normalizer.parse(event)
             document = self._document(source)
             showcase = _showcase_bundle(source, document["document_id"])
-        except (KeyError, TypeError, ValueError, OverflowError) as error:
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
             raise UnusableMessageError(f"unusable Debezium event: {error!r}") from error
         if source.operation == "DELETE":
             await self._process_delete(source, document)
@@ -406,9 +409,11 @@ def _fulfillment_flag(row: Mapping[str, Any], name: str) -> bool:
     return value
 
 
-def _required_showcase_string(value: object, name: str) -> str:
-    if not isinstance(value, str) or not value or not value.isprintable():
-        raise ValueError(f"{name} must be a non-empty, printable string")
+def _showcase_id(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.isprintable():
+        raise ValueError(f"{name} must be printable text")
+    if not 0 < len(value) <= _MAX_SHOWCASE_ID:
+        raise ValueError(f"{name} must be 1 to {_MAX_SHOWCASE_ID} characters long")
     return value
 
 
@@ -420,8 +425,8 @@ def _showcase_bundle(source: NormalizedSource, document_id: str) -> ShowcaseCdcB
         return None
     occurred_at = datetime.fromisoformat(source.occurred_at)
     return ShowcaseCdcBundle(
-        run_id=_required_showcase_string(run_id, "showcase_run_id"),
-        correlation_id=_required_showcase_string(correlation_id, "showcase_correlation_id"),
+        run_id=_showcase_id(run_id, "showcase_run_id"),
+        correlation_id=_showcase_id(correlation_id, "showcase_correlation_id"),
         source=ShowcaseSourceVersion(
             system=source.source,
             record_id=source.record_id,
@@ -437,21 +442,23 @@ def _showcase_bundle(source: NormalizedSource, document_id: str) -> ShowcaseCdcB
 class KafkaDlqPublisher:
     """Set a message aside unchanged, with the reason and its origin in Kafka headers."""
 
-    def __init__(self, producer: Any, topic: str) -> None:
+    def __init__(self, producer: Any, topic: str, *, too_large: type[Exception]) -> None:
         self._producer = producer
         self._topic = topic
+        self._too_large = too_large
 
     async def publish(self, message: KafkaMessage, reason: str) -> None:
         origin = f"{message.topic}/{message.partition}/{message.offset}"
-        await self._producer.send_and_wait(
-            self._topic,
-            value=message.value,
-            key=message.key,
-            headers=[
-                ("reason", reason.encode(errors="backslashreplace")),
-                ("origin", origin.encode()),
-            ],
-        )
+        headers = [
+            ("reason", reason.encode(errors="backslashreplace")),
+            ("origin", origin.encode()),
+        ]
+        send = partial(self._producer.send_and_wait, self._topic, headers=headers)
+        try:
+            await send(value=message.value, key=message.key)
+        except self._too_large:
+            # The headers took it over Kafka's size limit. The origin says where to read it.
+            await send(value=b"")
 
 
 class KafkaShowcasePublisher:
@@ -492,7 +499,9 @@ async def run() -> None:
             normalizer=CdcNormalizer(tenant_id=settings.demo_tenant_id),
             embedder=SentenceTransformerEmbedder(settings.embedding_model),
         )
-        dlq = KafkaDlqPublisher(producer, settings.kafka_dlq_topic)
+        dlq = KafkaDlqPublisher(
+            producer, settings.kafka_dlq_topic, too_large=kafka.errors.MessageSizeTooLargeError
+        )
         showcase = KafkaShowcasePublisher(producer, settings.showcase_events_topic)
         async for message in consumer:
             await process_record(
