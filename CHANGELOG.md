@@ -74,7 +74,8 @@ versioning.
   index with other field types than `connectors/opensearch/index-template.json`, so every question
   asked through the API found nothing.
 - The production-stack benchmark timed searches that found nothing, for the same reason. It now fails
-  when a search finds nothing, and `reports/performance-stack.*` has been measured again.
+  when a search finds nothing, and `reports/performance-stack.*` has been measured again, on a busy
+  machine. The report says how busy.
 - `make up` no longer fails now and then on a fresh clone with "container
   agentic-context-service-api-1 is unhealthy". The API and the indexer make the same indexes when
   they start, and the slower one used to stop because an index was already there. Now it uses it.
