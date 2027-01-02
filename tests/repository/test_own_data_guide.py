@@ -61,8 +61,8 @@ def test_the_indexer_refuses_a_row_without_a_listed_column(column: str) -> None:
 @pytest.mark.asyncio
 async def test_a_record_without_jobs_is_refused_and_leaves_search_as_the_guide_says() -> None:
     assert (
-        "is refused. That happens if you leave the list empty, or if PostgreSQL doesn't send a long "
-        "text (see step 2). The record then leaves search until you correct the row"
+        "is refused. That happens if you leave the list empty, or if PostgreSQL doesn't send a "
+        "long text (see step 2). The record then leaves search until you correct the row"
     ) in " ".join(GUIDE.split())
     store = AsyncMock()
     indexer = IndexerProcessor(store=store, normalizer=CdcNormalizer(tenant_id="demo-retail"))

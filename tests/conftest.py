@@ -31,6 +31,8 @@ def recorded_topic() -> Callable[[str], list[RecordedMessage]]:
     the delete of BOOT-1 made while that read was still running, and its empty message.
     `pricing_rules-long-default` and `-long-shipped` hold two: insert LONG-1, which has a long text
     and two jobs, then take the job `customer-support` off. The first has lost the text by then.
+    `pricing_rules-sent-twice` holds eight: insert SOCK-1, insert BOOT-1, delete BOOT-1 and its
+    empty message, and then the same four again, because Debezium was killed after it sent them.
     """
 
     def read(name: str) -> list[RecordedMessage]:

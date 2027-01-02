@@ -235,7 +235,7 @@ class OpenSearchContextStore:
         """Ignore a late or repeated change, but refuse one that contradicts what is stored."""
         current = await self._client.get(index=self._institutional.read_alias, id=document_id)
         arrived_late = current["_version"] > source_version
-        if not arrived_late and not _same_content(current["_source"], document):
+        if not arrived_late and _comparable(current["_source"]) != _comparable(document):
             raise RejectedDocumentError("equal external version has divergent canonical content")
 
     async def tombstone(
@@ -748,9 +748,14 @@ def _blames_document(error: RequestError) -> bool:
     return False
 
 
-def _same_content(stored: dict[str, Any], document: dict[str, Any]) -> bool:
-    """Compare all but the vector, which OpenSearch rounds to 32-bit numbers when it stores it."""
-    return stored | {"content_vector": None} == document | {"content_vector": None}
+def _comparable(document: dict[str, Any]) -> dict[str, Any]:
+    """Leave out what may differ when the same change comes twice.
+
+    OpenSearch rounds a vector to 32-bit numbers when it stores it, and Debezium gives a change a
+    new time when it sends it again after a restart.
+    """
+    validity = document["validity"] | {"indexed_at": None}
+    return document | {"content_vector": None, "validity": validity}
 
 
 def is_permitted(source: dict[str, Any], request: SearchRequest) -> bool:

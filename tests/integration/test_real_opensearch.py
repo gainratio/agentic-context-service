@@ -179,6 +179,16 @@ async def test_a_row_deleted_during_the_first_snapshot_is_hidden(
 
 
 @pytest.mark.asyncio
+async def test_changes_debezium_sends_again_after_it_was_killed_change_nothing(
+    index: RealIndex, recorded_topic: ReadTopic
+) -> None:
+    await index.deliver(*recorded_topic("pricing_rules-sent-twice"))
+
+    assert await index.answers("pricing-analysis") == _every_way("Socks ship in three days.")
+    index.dlq.publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_row_opensearch_refuses_is_hidden_and_the_next_one_is_stored(
     index: RealIndex, recorded_topic: ReadTopic
 ) -> None:

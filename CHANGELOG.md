@@ -84,6 +84,8 @@ versioning.
   The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
   can't be written to, nothing is set aside: the same message is read again until it works, as
   before.
+- A change that arrives twice is no longer set aside as a contradiction. Debezium sends its last
+  changes again after it was killed. Search stayed right, but `context.dlq` filled with them.
 - A restored backup can be searched. `scripts/backup_restore.py` put back every document, but into an
   index with other field types than `connectors/opensearch/index-template.json`, so every question
   asked through the API found nothing.
