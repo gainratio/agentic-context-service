@@ -11,22 +11,23 @@
   "environment": {
     "cpu_count": 18,
     "embedder": "sentence-transformer",
+    "load_average": 83.0,
     "machine": "arm64",
     "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
     "processor": "arm",
     "python": "3.14.9"
   },
   "failed_budgets": [],
-  "generated_at": "2026-12-23T18:45:28.233593+00:00",
+  "generated_at": "2027-01-02T02:03:59.214558+00:00",
   "iterations": 100,
   "measured_requests": 300,
   "metrics": {
-    "api_peak_rss_mb": 668.891,
-    "max_latency_ms": 87.244,
-    "p50_latency_ms": 45.869,
-    "p95_latency_ms": 59.84,
-    "p99_latency_ms": 72.646,
-    "throughput_requests_per_second": 84.765
+    "api_peak_rss_mb": 669.719,
+    "max_latency_ms": 636.289,
+    "p50_latency_ms": 274.565,
+    "p95_latency_ms": 525.891,
+    "p99_latency_ms": 623.578,
+    "throughput_requests_per_second": 13.61
   },
   "mode": "live-stack-tcp-measured",
   "path": "POST /v1/context:retrieve",

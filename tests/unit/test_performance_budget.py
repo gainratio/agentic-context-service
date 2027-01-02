@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from importlib import import_module
 from pathlib import Path
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -88,3 +90,26 @@ def test_committed_production_stack_report_is_green_within_its_budgets() -> None
         metrics["throughput_requests_per_second"] >= (budgets["min_throughput_requests_per_second"])
     )
     assert 0 < metrics["api_peak_rss_mb"] <= budgets["api_peak_rss_mb"]
+
+
+def test_the_report_says_how_busy_the_machine_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(ROOT)
+    benchmark = import_module("scripts.benchmark_stack")
+    monkeypatch.setattr("os.getloadavg", lambda: (59.47, 30.0, 10.0))
+    monkeypatch.setattr("os.cpu_count", lambda: 18)
+    options = benchmark.BenchmarkOptions(
+        iterations=1, warmup=0, concurrency=1, documents=1, embedder="any", embedding_model="any"
+    )
+
+    report = benchmark._report([0.1], wall_seconds=1, api_peak_rss_mb=1, options=options)
+
+    assert report["environment"]["load_average"] == 59.5
+    assert "- Machine load: 59.5 on 18 cores" in benchmark._markdown(report)
+
+
+def test_a_search_that_finds_nothing_is_not_measured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(ROOT)
+    benchmark = import_module("scripts.benchmark_stack")
+
+    with pytest.raises(benchmark.BenchmarkStackError, match="found nothing"):
+        benchmark._validate(httpx.Response(200, json={"results": []}))

@@ -15,6 +15,18 @@ make down
 the synthetic local data intentionally, run `docker compose -f deploy/compose/docker-compose.yml
 down --volumes` yourself; this destructive action is deliberately not hidden in a Make target.
 
+## Taking a new version
+
+```bash
+make down
+git pull
+make up
+```
+
+`make up` builds the new version, and your data stays. Don't skip `make down`: Debezium can hang when
+the services around it are replaced while it runs. If you come from 0.1.1 or earlier and have deleted
+rows, run the replay below as well. Without it, some of those rows can stay in search.
+
 ## Health and inspection
 
 - API liveness: `curl --fail http://localhost:8080/health/live`
@@ -34,8 +46,19 @@ dependency error. Do not bypass policy. Restore OPA/bundle and verify deny/allow
 checkpoint, and source freshness endpoint. Never manually advance a checkpoint. Replay only after
 the write path is healthy.
 
-**DLQ:** retain reason, immutable payload reference, and trace ID; correct schema/data; replay with
-the supported command; verify one logical version and checkpoint advancement after indexing.
+**DLQ:** the Kafka topic `context.dlq` keeps each message the indexer couldn't use, exactly as it
+arrived. The header `reason` says what is wrong with it, and `origin` says where it was
+(`topic/partition/offset`). Correct the row in the source database, and it is copied again.
+
+**Replay:** to apply everything Kafka still holds (seven days by default) once more, run a second
+indexer, and press Ctrl-C when it has caught up. Each run needs a new group name, so the command
+puts the time into it. A change that is older than what search holds is ignored, so nothing goes
+back in time.
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml run --rm \
+  -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
+```
 
 **OpenSearch incident:** keep ingestion offsets safe, avoid dual writes, restore from tested backup
 or shadow-reindex source snapshots, validate counts/hashes, then atomically move aliases.

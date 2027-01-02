@@ -2,32 +2,45 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from opensearchpy.exceptions import (
+    AuthorizationException,
+    ConflictError,
+    RequestError,
+    TransportError,
+)
+from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 
 from agentic_context_service.adapters.opensearch import (
     CanonicalTombstone,
     OpenSearchContextStore,
+    RejectedDocumentError,
     SearchRequest,
     TombstoneRequest,
     UpsertRequest,
+)
+
+CANONICAL_TEMPLATE = (
+    Path(__file__).resolve().parents[2] / "connectors/opensearch/index-template.json"
 )
 
 
 @pytest.fixture
 def client() -> Any:
     fake = AsyncMock()
-    fake.indices.exists.side_effect = [False, False, False, True, True, True]
+    fake.indices.exists.return_value = False
     return fake
 
 
 @pytest.mark.asyncio
-async def test_schema_bootstrap_is_explicit_and_repeatable(client: Any) -> None:
+async def test_schema_bootstrap_is_explicit(client: Any) -> None:
     store = OpenSearchContextStore(client, index_prefix="acs-test")
 
-    await store.ensure_schema()
     await store.ensure_schema()
 
     client.indices.put_index_template.assert_any_call(
@@ -37,8 +50,52 @@ async def test_schema_bootstrap_is_explicit_and_repeatable(client: Any) -> None:
     assert client.indices.create.await_count == 3
     create = client.indices.create.await_args_list[0].kwargs
     assert create["index"] == "acs-test-institutional-v1-000001"
-    assert create["body"]["aliases"]["acs-test-institutional-write"]["is_write_index"] is True
     assert "dynamic" in create["body"]["mappings"]
+    client.indices.put_alias.assert_any_call(
+        index=create["index"], name="acs-test-institutional-write", body={"is_write_index": True}
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_index_that_another_program_made_a_moment_ago_is_used(client: Any) -> None:
+    client.indices.create.side_effect = _refusal(
+        "resource_already_exists_exception", "index [acs-test-evidence-v1-000001] already exists"
+    )
+
+    await OpenSearchContextStore(client, index_prefix="acs-test").ensure_schema()
+
+    aliases = {call.kwargs["name"] for call in client.indices.put_alias.await_args_list}
+    assert {"acs-test-evidence-read", "acs-test-evidence-write"} <= aliases
+
+
+@pytest.mark.asyncio
+async def test_a_program_starts_again_while_the_disk_is_nearly_full(client: Any) -> None:
+    """OpenSearch then refuses to make any index, even one that is there."""
+    client.indices.exists.return_value = True
+    client.indices.create.side_effect = AuthorizationException(
+        403, "index_create_block_exception", {}
+    )
+
+    await OpenSearchContextStore(client, index_prefix="acs-test").ensure_schema()
+
+
+@pytest.mark.asyncio
+async def test_any_other_refusal_to_create_an_index_stops_the_start(client: Any) -> None:
+    client.indices.create.side_effect = _refusal(
+        "validation_exception", "this action would add [1] shards, but this cluster has [1000]"
+    )
+
+    with pytest.raises(RequestError, match="validation_exception"):
+        await OpenSearchContextStore(client, index_prefix="acs-test").ensure_schema()
+
+
+def test_the_adapter_provisions_exactly_the_canonical_index_template(client: Any) -> None:
+    canonical = json.loads(CANONICAL_TEMPLATE.read_text(encoding="utf-8"))
+
+    provisioned = OpenSearchContextStore(client, index_prefix="context").index_template
+
+    del canonical["_meta"], provisioned["_meta"]
+    assert provisioned == canonical
 
 
 @pytest.mark.asyncio
@@ -91,6 +148,121 @@ async def test_equal_canonical_replay_is_acknowledged_but_divergence_is_rejected
     client.get.return_value = {"_version": 7, "_source": {**document, "title": "forged"}}
     with pytest.raises(ValueError, match="divergent"):
         await store.index_canonical(document, 7)
+
+
+def _document(**fields: object) -> dict[str, Any]:
+    return {"tenant_id": "tenant-a", "document_id": "doc-1", "chunk_id": "chunk-1"} | fields
+
+
+def _already_stored(client: Any, version: int, document: dict[str, Any]) -> OpenSearchContextStore:
+    client.index.side_effect = ConflictError(409, "version_conflict_engine_exception", {})
+    client.get.return_value = {"_version": version, "_source": document}
+    return OpenSearchContextStore(client, index_prefix="acs-test")
+
+
+@pytest.mark.asyncio
+async def test_a_change_older_than_the_stored_one_is_ignored(client: Any) -> None:
+    store = _already_stored(client, 9, _document(validity={"is_deleted": True}))
+
+    await store.index_canonical(_document(title="an old title"), 7)
+
+
+@pytest.mark.asyncio
+async def test_a_replay_is_recognised_although_the_index_rounds_its_vector(client: Any) -> None:
+    store = _already_stored(client, 7, _document(content_vector=[0.10000000149011612]))
+
+    await store.index_canonical(_document(content_vector=[0.1]), 7)
+
+
+def _refusal(error_type: str, reason: str, cause: str = "") -> RequestError:
+    """Build a refusal as OpenSearch 3.8.0 words it."""
+    error: dict[str, Any] = {"type": error_type, "reason": reason}
+    if cause:
+        error["caused_by"] = {"reason": cause}
+    return RequestError(400, error_type, {"error": error})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        _refusal(
+            "mapper_parsing_exception",
+            "failed to parse field [title] of type [text] in document with id '1'",
+            "Can't get text on a START_OBJECT at 1:77",
+        ),
+        _refusal(
+            "illegal_argument_exception", "Document contains at least one immense term in field"
+        ),
+    ],
+    ids=["a value it can't read", "a word that is too long"],
+)
+async def test_a_document_opensearch_refuses_is_reported_as_rejected(
+    client: Any, refusal: RequestError
+) -> None:
+    client.index.side_effect = refusal
+    store = OpenSearchContextStore(client, index_prefix="acs-test")
+
+    with pytest.raises(RejectedDocumentError, match=refusal.error):
+        await store.index_canonical(_document(), 7)
+
+
+@pytest.mark.asyncio
+async def test_a_document_without_a_usable_version_is_reported_as_rejected(client: Any) -> None:
+    store = OpenSearchContextStore(client, index_prefix="acs-test")
+
+    with pytest.raises(RejectedDocumentError, match="source_version must be positive"):
+        await store.index_canonical(_document(), 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OpenSearchConnectionError("N/A", "connection refused", OSError("connection refused")),
+        TransportError(503, "no_shard_available_action_exception", {}),
+        RequestError(400, "<html>Bad Request</html>", None),
+        _refusal("index_closed_exception", "closed"),
+        _refusal("illegal_argument_exception", "no write index is defined for alias [a]."),
+        _refusal("illegal_argument_exception", "pipeline with id [p] does not exist"),
+        _refusal(
+            "strict_dynamic_mapping_exception",
+            "mapping set to strict, dynamic introduction of [title] within [_doc] is not allowed",
+        ),
+        _refusal(
+            "mapper_parsing_exception",
+            "failed to parse field [content_vector] of type [knn_vector] in document with id '1'",
+            "Parsing the created knn vector fields prior to indexing has failed as the circuit"
+            " breaker triggered.",
+        ),
+        _refusal(
+            "mapper_parsing_exception",
+            "failed to parse field [content_vector] of type [knn_vector] in document with id '1'",
+            "Vector dimension mismatch. Expected: 768, Given: 384",
+        ),
+    ],
+    ids=[
+        "unreachable",
+        "no shard",
+        "a proxy's answer",
+        "index closed",
+        "no index to write to",
+        "pipeline gone",
+        "field unknown to the index",
+        "no memory for vectors",
+        "index for vectors of another size",
+    ],
+)
+async def test_a_failure_of_the_cluster_is_not_blamed_on_the_document(
+    client: Any, failure: TransportError
+) -> None:
+    client.index.side_effect = failure
+    store = OpenSearchContextStore(client, index_prefix="acs-test")
+
+    with pytest.raises(TransportError) as raised:
+        await store.index_canonical(_document(), 7)
+
+    assert raised.value is failure
 
 
 @pytest.mark.asyncio

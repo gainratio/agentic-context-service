@@ -121,6 +121,7 @@ def _environment(embedder: str) -> dict[str, object]:
         "machine": platform.machine(),
         "processor": platform.processor() or "unknown",
         "cpu_count": os.cpu_count(),
+        "load_average": round(os.getloadavg()[0], 1),
         "embedder": embedder,
     }
 
@@ -176,6 +177,8 @@ def _validate(response: httpx.Response) -> None:
     body = response.json()
     if not isinstance(body, dict) or not isinstance(body.get("results"), list):
         raise BenchmarkStackError("retrieval response did not match the public contract")
+    if not body["results"]:
+        raise BenchmarkStackError("retrieval found nothing, so its time says nothing")
 
 
 async def _seed(
@@ -613,6 +616,8 @@ behavior, or a production SLO.
 - Composition: {report["composition"]}
 - Reproduce: `make benchmark-stack` or `uv run python -m scripts.benchmark_stack`
 - Environment: Python {environment["python"]}, {environment["platform"]}, {environment["machine"]}
+- Machine load: {environment["load_average"]} on {environment["cpu_count"]} cores (more load than
+  cores means that other work on the machine made these times longer)
 - Generated at: {report["generated_at"]}
 """
 

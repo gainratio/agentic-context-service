@@ -20,6 +20,25 @@ COMPOSE = ROOT / "deploy/compose/docker-compose.yml"
 API = "http://localhost:8080"
 DEMO_SUBJECT = "demo-analyst"
 TARGET_RECORD_ID = "NORTHSTAR-104"
+TEMPORARY_RECORD_ID = "NORTHSTAR-TEMPORARY"
+# The time in the text makes every copy of the row different. A copy that an earlier run left
+# behind is overwritten.
+WRITE_TEMPORARY_RULE = """
+INSERT INTO pricing_rules (
+    sku, brand, market, title, content, max_discount_percent, classification, allowed_purposes,
+    source_version, updated_at
+) VALUES (
+    'NORTHSTAR-TEMPORARY', 'NORTHSTAR', 'US', 'Temporary rule',
+    'This temporary rule was written at ' || now(), 20, 'internal', ARRAY['pricing-analysis'],
+    1, now()
+)
+ON CONFLICT (sku) DO UPDATE SET
+    content = EXCLUDED.content,
+    source_version = pricing_rules.source_version + 1,
+    updated_at = now()
+RETURNING content;
+"""
+DELETE_TEMPORARY_RULE = "DELETE FROM pricing_rules WHERE sku = 'NORTHSTAR-TEMPORARY';"
 MEMORY_TEXT = "Prefer margin deltas as percentages."
 MEMORY_TTL = timedelta(days=1)
 HEADERS = {
@@ -68,14 +87,14 @@ def _request(
     return decoded
 
 
-def _retrieval() -> dict[str, object]:
+def _retrieval(record_id: str = TARGET_RECORD_ID) -> dict[str, object]:
     return {
-        "query": "What is the promotional floor for NORTHSTAR-104?",
+        "query": f"What is the promotional floor for {record_id}?",
         "corpora": ["pricing", "product", "approved-decisions"],
         "filters": {
             "brand": ["NORTHSTAR"],
             "market": ["US"],
-            "record_id": [TARGET_RECORD_ID],
+            "record_id": [record_id],
             "entity_type": ["pricing_rule"],
             "source": ["catalog"],
         },
@@ -92,12 +111,7 @@ def _retrieval() -> dict[str, object]:
     }
 
 
-def _update_source() -> str:
-    sql = (
-        "UPDATE pricing_rules SET content='SKU NORTHSTAR-104 has a promotional price floor "
-        "of 18 percent below list price.', source_version=source_version + 1, updated_at=now() "
-        "WHERE sku='NORTHSTAR-104' RETURNING source_version;"
-    )
+def _psql(sql: str) -> str:
     # Fixed argv and SQL over synthetic local data; no shell expansion is used.
     result = subprocess.run(  # nosec B603
         [
@@ -123,10 +137,44 @@ def _update_source() -> str:
         capture_output=True,
         text=True,
     )
-    version = result.stdout.strip()
+    return result.stdout.strip()
+
+
+def _update_source() -> str:
+    version = _psql(
+        "UPDATE pricing_rules SET content='SKU NORTHSTAR-104 has a promotional price floor "
+        "of 18 percent below list price.', source_version=source_version + 1, updated_at=now() "
+        "WHERE sku='NORTHSTAR-104' RETURNING source_version;"
+    )
     if not version.isdigit():
         raise RuntimeError("PostgreSQL did not return a numeric source version")
     return version
+
+
+def _verify_delete() -> None:
+    """Delete a row that search has found, then show that the changes after it still arrive."""
+    for _ in range(2):  # The second round inserts the deleted row again.
+        _await_temporary_rule([_psql(WRITE_TEMPORARY_RULE)])
+        _psql(DELETE_TEMPORARY_RULE)
+        _await_temporary_rule([])
+        _await_version(_update_source())
+
+
+def _await_temporary_rule(texts: list[str]) -> None:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        response = _request("/v1/context:retrieve", _retrieval(TEMPORARY_RECORD_ID))
+        if _texts(response) == texts:
+            return
+        time.sleep(1)
+    raise TimeoutError(f"{TEMPORARY_RECORD_ID} did not return {texts} within 60 seconds")
+
+
+def _texts(response: dict[str, object]) -> list[object]:
+    results = response.get("results")
+    if not isinstance(results, list):
+        raise RuntimeError("retrieval returned no list of results")
+    return [result["text"] for result in results]
 
 
 def _await_version(version: str) -> dict[str, object]:
@@ -353,6 +401,8 @@ def _run_showcase() -> None:
     print(f"2/8 Hybrid cited context: {json.dumps(first, sort_keys=True)}")
     print("3/8 Source change: updating PostgreSQL only")
     print(f"4/8 CDC visibility: {json.dumps(_await_version(_update_source()), sort_keys=True)}")
+    _verify_delete()
+    print("4/8 Deletes: the row left search; a later change and a re-insert still arrived")
     print(f"5/8 Authorization: restricted corpus {_deny_restricted()} before ranking")
     _create_and_verify_memory()
     print("7/8 Evidence: inspect Prometheus at http://localhost:9090 and collector logs")

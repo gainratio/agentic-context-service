@@ -1,0 +1,36 @@
+name: Full stack
+on:
+  pull_request:
+    paths:
+      - .dagger/src/**
+      - .github/workflows/full-stack.yml
+      - connectors/**
+      - deploy/**
+      - examples/**/*.sql
+      - policies/**
+      - scripts/run_demo.py
+      - scripts/seed_demo.py
+      - src/**
+      - uv.lock
+  schedule: [{cron: "41 8 * * 3"}]
+  workflow_dispatch: null
+permissions: {contents: read}
+concurrency:
+  group: full-stack-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-stack:
+    name: Full stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
+        with:
+          version: "0.21.8"
+          verb: call
+          args: full-stack --commit-sha=${{ github.sha }} --repository=${{ github.repository }}

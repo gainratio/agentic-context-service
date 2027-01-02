@@ -111,7 +111,7 @@ def _timestamp(value: dict[str, object], key: str) -> datetime:
     raw = _string(value, key)
     try:
         result = datetime.fromisoformat(raw).astimezone(UTC)
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         raise ValueError(f"showcase CDC {key} must be an ISO timestamp") from error
     _aware(result, key)
     return result

@@ -13,12 +13,12 @@ behavior, or a production SLO.
 
 | Metric | Measured | Budget |
 |---|---:|---:|
-| p50_latency_ms | 45.869 | — |
-| p95_latency_ms | 59.84 | 2000.0 |
-| p99_latency_ms | 72.646 | 4000.0 |
-| max_latency_ms | 87.244 | — |
-| throughput_requests_per_second | 84.765 | ≥ 1.0 |
-| api_peak_rss_mb | 668.891 | 2048.0 |
+| p50_latency_ms | 274.565 | — |
+| p95_latency_ms | 525.891 | 2000.0 |
+| p99_latency_ms | 623.578 | 4000.0 |
+| max_latency_ms | 636.289 | — |
+| throughput_requests_per_second | 13.61 | ≥ 1.0 |
+| api_peak_rss_mb | 669.719 | 2048.0 |
 
 - Corpus: synthetic CDC rows projected into real OpenSearch
 - Documents: 40
@@ -31,4 +31,6 @@ behavior, or a production SLO.
 - Composition: production API core (FastAPI over uvicorn, HMAC request verification, GovernedContextService), real OPA server, real OpenSearch index families, embedder all-MiniLM-L6-v2; documents projected with CdcNormalizer + IndexerProcessor; showcase Kafka consumer omitted
 - Reproduce: `make benchmark-stack` or `uv run python -m scripts.benchmark_stack`
 - Environment: Python 3.14.9, macOS-27.3.1-arm64-arm-64bit-Mach-O, arm64
-- Generated at: 2026-12-23T18:45:28.233593+00:00
+- Machine load: 83.0 on 18 cores (more load than
+  cores means that other work on the machine made these times longer)
+- Generated at: 2027-01-02T02:03:59.214558+00:00

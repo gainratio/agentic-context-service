@@ -23,9 +23,22 @@ versioning.
 - Multi-assistant identity: `ACS_ASSISTANTS` accepts a JSON array of per-assistant bearer tokens,
   subjects, tenants, teams, and entitlements. The stock entry point resolves each token to its own
   principal; `ACS_DEMO_TOKEN` remains the single-assistant default.
+- `make stack-demo` now also deletes a row, changes another one, and writes the deleted row again. It
+  does this twice, and checks each time that search follows.
+- CI runs `make stack-demo` on the whole Docker stack once a week, and on pull requests that touch the
+  Docker setup, the policies, the code in `src`, or the demo. No check had ever started PostgreSQL,
+  Debezium, and Redpanda, so a delete could stop the copying without anyone noticing.
 
 ### Changed
 
+- **`context.dlq` has a new format.** A message the indexer can't use is now kept there exactly as it
+  arrived. The Kafka header `reason` says what is wrong with it, and `origin` says where it was
+  (`topic/partition/offset`). Before, it was wrapped in a JSON object with `event` and `reason`. A
+  message that is already as large as Kafka allows leaves only the two headers.
+- The indexer keeps the vectors of the last 2,000 rows it has seen. Before, it kept every one, so it
+  needed more and more memory.
+- `packages/contracts/jsonschema/canonical-document.schema.json` now says what is kept of a deleted
+  row: its key and when it was deleted, and none of its text.
 - The showcase workflow's check context is now `Showcase UI` (was `Chromium showcase proof`), so
   branch protection can require the workflow's user-facing name.
 - CI documentation records why this consumer does not add an advanced CodeQL workflow: every
@@ -37,12 +50,55 @@ versioning.
 
 ### Fixed
 
+- **A deleted row now leaves search, and the changes after it still arrive.** Deleting a row in the
+  source database used to leave its text searchable and stop every later update:
+  - Debezium sends an empty message after each delete. The indexer could not read it, and
+    restarted on it for ever.
+  - With PostgreSQL's default settings a delete carries only the row's key. The indexer refused it
+    as incomplete.
+  - With `REPLICA IDENTITY FULL`, OpenSearch refused the delete marker, because its vector was all
+    zeros.
+  - A row deleted while Debezium was still reading the table for the first time would have stayed.
+
+  If you deleted rows with an earlier version, they may still be in search, and the copying may
+  have stopped. These commands repair both. The last one reads everything Kafka still holds (seven
+  days by default) once more. Press Ctrl-C when the rows are gone.
+
+  ```sh
+  make down
+  git pull
+  make up
+  docker compose -f deploy/compose/docker-compose.yml run --rm \
+    -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
+  ```
+- After you take a new version of the code, `make up` now builds and starts it. Before, it went on
+  with the old one.
+- One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
+  The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down or full, or its
+  index is closed, nothing is set aside: the same message is read again until it works, as before.
+  A row that fails in an ingest pipeline you added yourself is set aside, though.
+- A restored backup can be searched. `scripts/backup_restore.py` put back every document, but into an
+  index with other field types than `connectors/opensearch/index-template.json`, so every question
+  asked through the API found nothing.
+- The production-stack benchmark timed searches that found nothing, for the same reason. It now fails
+  when a search finds nothing, and `reports/performance-stack.*` has been measured again, on a busy
+  machine. The report says how busy.
+- `make up` no longer fails now and then on a fresh clone with "container
+  agentic-context-service-api-1 is unhealthy". The API and the indexer make the same indexes when
+  they start, and the slower one used to stop because an index was already there. Now it uses it.
 - The optional `SentenceTransformerEmbedder` now loads its model once and serializes model
   encoding across concurrent requests. Concurrent lazy loads and concurrent `encode` calls from
   the API's thread pool could crash the server process, which the production-stack benchmark
   exposed.
 - The real-OpenSearch test waits for cluster readiness without passing a string `timeout` that
   the async OpenSearch client treated as a numeric HTTP timeout.
+
+### Known problems
+
+- When you change a row with a long text (more than about 2 KB), but not the text itself, search
+  gets `__debezium_unavailable_value` in place of the text. PostgreSQL doesn't send a long value
+  that hasn't changed. Until this is fixed, run `ALTER TABLE <table> REPLICA IDENTITY FULL;` once,
+  and change the row again.
 
 ## [0.1.1] - 2026-12-23
 
