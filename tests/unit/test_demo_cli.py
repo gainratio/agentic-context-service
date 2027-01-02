@@ -161,6 +161,20 @@ def test_should_build_and_serve_the_app_when_the_policy_file_exists(
     assert opened == []
 
 
+def test_should_stop_without_an_error_when_the_reader_presses_ctrl_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given uvicorn, which shuts down cleanly and then passes the Ctrl+C on
+    def interrupted(self: cli.BrowserOpeningServer) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("socket.create_server", _free)
+    monkeypatch.setattr(cli.BrowserOpeningServer, "run", interrupted)
+
+    # When / Then no error reaches the reader
+    cli.main(["--no-browser", "--policy-data", str(POLICY_DATA)])
+
+
 def test_should_pass_command_line_flags_when_run_as_a_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

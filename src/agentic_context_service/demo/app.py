@@ -57,7 +57,8 @@ _MODE: Final = {
         "service code. Two parts are simplified so it runs without Docker: records live in "
         "memory and are matched by shared words, not by meaning, and the access rules in "
         "policies/context/data.json are applied by a built-in stand-in for Open Policy Agent. "
-        "The full stack described in the README uses OpenSearch and the real Open Policy Agent."
+        "The full version uses OpenSearch and the real Open Policy Agent. docs/ARCHITECTURE.md "
+        "explains how to run it."
     ),
 }
 

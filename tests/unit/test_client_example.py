@@ -1,5 +1,5 @@
-"""The README's client example is a real file, runs against the real API, and prints what the
-README says it prints. If either drifts, this fails."""
+"""The documented client example is a real file, runs against the real API, and prints what the
+architecture guide says it prints. If either drifts, this fails."""
 
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ from agentic_context_service.demo.app import create_demo_app
 
 ROOT = Path(__file__).parents[2]
 EXAMPLE = ROOT / "examples/client/ask_the_service.py"
-README = (ROOT / "README.md").read_text(encoding="utf-8")
+GUIDE = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
 
 
 def _section(heading: str) -> str:
-    return README.split(f"{heading}\n", 1)[1].split("\n## ", 1)[0]
+    return GUIDE.split(f"{heading}\n", 1)[1].split("\n## ", 1)[0]
 
 
-def test_should_include_the_example_verbatim_when_the_readme_shows_client_code() -> None:
+def test_should_include_the_example_verbatim_when_the_guide_shows_client_code() -> None:
     # Given
     source = EXAMPLE.read_text(encoding="utf-8")
 

@@ -3,7 +3,7 @@
 This takes you from a fresh clone to the browser demo, a green local build, and your first
 change. Every command here was run on macOS (Apple silicon) from a fresh clone of the branch on
 2026-10-15. Times are from that run, with uv and Playwright caches already warm; a first run on a
-new machine downloads Python 3.13, the packages, and Chromium, which takes a few minutes.
+new machine downloads Python (3.13 or newer), the packages, and Chromium, which takes a few minutes.
 
 ## 1. Prerequisites
 
@@ -44,9 +44,27 @@ and opened http://127.0.0.1:8090/demo/ in the default browser. The terminal show
 Demo running at http://127.0.0.1:8090/demo/ (press Ctrl+C to stop)
 ```
 
-Click the example buttons on the page. The [README](../README.md#try-it) explains what each one
-shows. With the demo still running, call the API from a second terminal the way an assistant
-would:
+Press Ctrl+C in the terminal to stop it. On a machine with no browser, such as a server or a
+container, open the printed address yourself. On a bare Linux image, install `curl` and
+`ca-certificates` first; without them the uv download and `git clone` fail.
+
+The page tells a short story. Demo Retail is a made-up shoe shop with two AI assistants: one
+helps its pricing team, one answers customers at the help desk. A second shop, Other Retailer,
+uses the same service. Between them the service holds seven records: pricing rules, a product
+fact, a return policy, an approved sale, a finance note, and a board plan. Click the buttons:
+
+1. **The pricing assistant asks for a discount limit.** The 20% rule comes back first, with where
+   it came from: record `NS-100` in the catalog database, version 7, two hours old. The finance
+   note and the board plan are set aside.
+2. **The customer help assistant asks the same discount question.** It does not get the internal 20% rule. It
+   gets the approved 15% sale, which the help desk may quote.
+3. **Another shop's assistant asks the same discount question.** It gets only its own shop's rule.
+4. **The customer help assistant asks about returns.** It gets the return policy, which only the
+   help desk may read.
+5. **The customer help assistant tries to open pricing rules.** Refused with `403
+   POLICY_DENIED`. Asking for more than its job allows never gets it more.
+
+With the demo still running, call the API from a second terminal the way an assistant would:
 
 ```bash
 uv run python examples/client/ask_the_service.py
@@ -56,10 +74,19 @@ It prints three cited passages, starting with
 `NS-100 discount limit: at most 20% off list price without pricing-lead approval.`
 Stop the demo with Ctrl+C.
 
-There is also a terminal-only check that needs no server:
+There is also a smaller version of the same check that runs in the terminal, with no browser and no
+server:
 
 ```bash
 uv run python examples/quickstart/governed_retrieval.py
+```
+
+```text
+published 3 records: a pricing rule, a finance-only note, another company's rule
+pricing-analysis asks "What is the discount limit for NS-100?" -> 1 result(s)
+  NS-100 may be discounted at most 20% without pricing-lead approval.
+  source: postgres://catalog/NS-100 v7, 90s old, trust: verified
+customer-support asks "What is the discount limit for NS-100?" -> 0 result(s)
 ```
 
 ## 3. The full check (what CI runs)
@@ -79,9 +106,11 @@ and the offline retrieval evaluation. It takes about 20 seconds and needs no Doc
 `make verify-ci` adds the two OPA suites and the real-OpenSearch integration proofs (CDC
 tombstones plus a backup/restore round-trip); those are the checks `make verify` omits and they
 need Docker.
-`make benchmark` regenerates the measured performance report.
+`make benchmark` regenerates the measured performance report, and `make benchmark-stack` does the
+same against real OPA and OpenSearch containers. The tests ignore any `.env` file, so it is safe to
+run them after trying the Docker stack.
 
-It takes about 20 seconds. The test lines in a passing run look like this:
+The test lines in a passing run look like this:
 
 ```text
 ====================== 342 passed, 5 deselected in 3.45s =======================
@@ -115,7 +144,7 @@ ending in `5 passed`.
 | `src/agentic_context_service/testing/` | Offline stand-ins used by tests, the demo, and the quickstart: `search_store.py` (for OpenSearch), `policy.py` (for OPA), and the in-memory store and fixed clock. |
 | `src/agentic_context_service/bootstrap.py`, `indexer.py` | Where the API and the indexer are wired together from real adapters. |
 | `policies/` | The OPA policy (`authz.rego`) and its data tables (`data.json`) that decide what each caller may see. |
-| `examples/` | `client/` (the README's client), `quickstart/` (terminal check), and two AI agent examples. |
+| `examples/` | `client/` (the client shown in [Architecture](ARCHITECTURE.md#use-it-in-your-own-code)), `quickstart/` (terminal check), and two AI agent examples. |
 | `deploy/compose/`, `connectors/` | The local Docker stack and the Debezium/OpenSearch configuration. |
 | `tests/` | `unit/`, `integration/`, `contract/`, `security/`, `repository/` (README and repo rules), `bdd/` (with `features/`), and `e2e/` (Playwright). |
 
