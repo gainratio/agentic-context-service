@@ -22,6 +22,7 @@ VERSION_COMMENT = re.compile(r"^ # v\d+(\.\d+)*$")
 EXPECTED_INGRESS = {
     "dagger.yml": "ci",
     "dagger-security.yml": "security",
+    "full-stack.yml": "full-stack",
     "security-evidence.yml": "security-evidence",
     "ui.yml": "ui",
 }
@@ -83,6 +84,7 @@ def _assert_closed_public_schema(source: str) -> None:
         "security",
         "security_evidence",
         "ui",
+        "full_stack",
     )
     for method in methods:
         arguments = (*method.args.posonlyargs, *method.args.args, *method.args.kwonlyargs)
@@ -221,6 +223,27 @@ def test_ui_keeps_the_real_locked_chromium_showcase_path() -> None:
         "test:ui",
     ):
         assert marker in body
+
+
+def test_full_stack_runs_the_documented_commands_on_a_docker_of_its_own() -> None:
+    body = _function_body("_full_stack")
+    for marker in (
+        "DOCKER_IMAGE",
+        "_project(source)",
+        "with_mounted_cache('/var/lib/docker'",
+        "FULL_STACK",
+        "insecure_root_capabilities=True",
+    ):
+        assert marker in body
+    commands = re.findall(r"^uv run poe ([\w-]+)$", MODULE.read_text(), flags=re.MULTILINE)
+    assert commands == ["up", "seed", "stack-demo"]
+
+
+def test_every_path_that_starts_the_full_stack_check_exists() -> None:
+    workflow = (WORKFLOWS / "full-stack.yml").read_text()
+    paths = re.findall(r"^ {6}- (\S+)$", workflow, flags=re.MULTILINE)
+    assert "src/agentic_context_service/indexer.py" in paths
+    assert not [path for path in paths if not any(ROOT.glob(path))]
 
 
 @pytest.mark.parametrize("name", tuple(EXPECTED_INGRESS))

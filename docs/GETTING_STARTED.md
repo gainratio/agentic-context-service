@@ -185,7 +185,8 @@ page shows, update `tests/e2e/demo.spec.mjs` and run `make ui`.
   policies/` and a check that the offline policy stand-in answers exactly like a real OPA server),
   `Showcase UI` (the `make ui` browser tests), `Security evidence` (an SBOM and Bandit), and
   `GitGuardian Security Checks` (secret scanning). Run `make verify-ci` locally with
-  Docker to mirror the complete set.
+  Docker to mirror the complete set. A pull request that touches the Docker setup, the policies,
+  the indexer, or the demo also gets `Full stack`, which runs `make stack-demo`.
 - **Reviewers look for** a test that failed before the change, no drop below 90% coverage, thin
   API routes with logic in `application/`, no new way for a caller's filters to widen what policy
   allows, and no tokens, secrets, or raw sensitive queries in logs. Use synthetic data only.

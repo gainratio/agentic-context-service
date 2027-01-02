@@ -34,6 +34,18 @@ REAL_OPENSEARCH_TESTS: Final = (
     "tests/integration/test_real_opensearch.py",
     "tests/integration/test_backup_restore.py",
 )
+DOCKER_IMAGE: Final = (
+    "docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c"
+)
+# `dind` is the image's own wrapper that lets a Docker daemon run inside a container.
+FULL_STACK: Final = """
+dind dockerd --log-level warn &
+timeout 60 sh -c 'until docker info > /dev/null 2>&1; do sleep 1; done'
+trap 'docker compose -f deploy/compose/docker-compose.yml logs --tail 20' EXIT
+uv run poe up
+uv run poe seed
+uv run poe stack-demo
+"""
 SOURCE_ROOT: Final = "/src"
 LOCK_INPUTS: Final = ("pyproject.toml", "uv.lock")
 NODE_LOCK_INPUTS: Final = ("package.json", "package-lock.json")
@@ -259,6 +271,19 @@ def _showcase(source: dagger.Directory) -> dagger.Container:
     )
 
 
+def _full_stack(source: dagger.Directory) -> dagger.Container:
+    """Start every Compose service and run the demo against them, on a Docker of its own."""
+    docker = dag.container().from_(DOCKER_IMAGE).directory("/usr/local")
+    return (
+        _project(source)
+        .with_directory("/usr/local", docker)
+        .with_exec(["apt-get", "update"])
+        .with_exec(["apt-get", "install", "--yes", "iptables"])
+        .with_mounted_cache("/var/lib/docker", dag.cache_volume("full-stack"))
+        .with_exec(["sh", "-ec", FULL_STACK], insecure_root_capabilities=True)
+    )
+
+
 @object_type
 class AgenticContextService:
     """Expose only the canonical CI and security operations."""
@@ -334,3 +359,14 @@ class AgenticContextService:
         verified = await _exact_source(self.source, commit_sha, repository)
         await _showcase(verified).sync()
         return "Agentic Context Service Chromium showcase passed"
+
+    @function
+    async def full_stack(
+        self,
+        commit_sha: str,
+        repository: str,
+    ) -> str:
+        """Run the demo on the whole Compose stack: changes, deletes, and re-inserts included."""
+        verified = await _exact_source(self.source, commit_sha, repository)
+        await _full_stack(verified).sync()
+        return "Agentic Context Service full stack passed"
