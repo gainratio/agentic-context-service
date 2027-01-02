@@ -86,6 +86,13 @@ versioning.
 - The real-OpenSearch test waits for cluster readiness without passing a string `timeout` that
   the async OpenSearch client treated as a numeric HTTP timeout.
 
+### Known problems
+
+- When you change a row with a long text (more than about 2 KB), but not the text itself, search
+  gets `__debezium_unavailable_value` in place of the text. PostgreSQL doesn't send a long value
+  that hasn't changed. Until this is fixed, run `ALTER TABLE <table> REPLICA IDENTITY FULL;` once,
+  and change the row again.
+
 ## [0.1.1] - 2026-12-23
 
 ### Added
