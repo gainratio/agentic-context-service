@@ -11,10 +11,21 @@ make eval
 make down
 ```
 
-To take a new version, run `git pull` and then `make up`, which builds it and keeps your data.
 `make down` preserves named volumes. `make clean` removes only generated local artifacts. To erase
 the synthetic local data intentionally, run `docker compose -f deploy/compose/docker-compose.yml
 down --volumes` yourself; this destructive action is deliberately not hidden in a Make target.
+
+## Taking a new version
+
+```bash
+make down
+git pull
+make up
+```
+
+`make up` builds the new version, and your data stays. Don't skip `make down`: Debezium can hang when
+the services around it are replaced while it runs. If you come from 0.1.1 or earlier and have deleted
+rows, run the replay below as well. Without it, some of those rows can stay in search.
 
 ## Health and inspection
 
@@ -63,12 +74,13 @@ curl -s 'http://localhost:9200/context-institutional-read/_search?size=100&q=con
 ```
 
 **Replay:** to apply everything Kafka still holds (seven days by default) once more, run a second
-indexer under a group name that is new, and press Ctrl-C when it has caught up. A change that is
-older than what search holds is ignored, so nothing goes back in time.
+indexer, and press Ctrl-C when it has caught up. Each run needs a new group name, so the command
+puts the time into it. A change that is older than what search holds is ignored, so nothing goes
+back in time.
 
 ```bash
 docker compose -f deploy/compose/docker-compose.yml run --rm \
-  -e ACS_KAFKA_GROUP_ID=reread-once indexer
+  -e ACS_KAFKA_GROUP_ID=reread-$(date +%s) indexer
 ```
 
 **OpenSearch incident:** keep ingestion offsets safe, avoid dual writes, restore from tested backup
