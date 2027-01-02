@@ -35,7 +35,8 @@ rows, run the replay below as well. Without it, some of those rows can stay in s
 - API liveness: `curl --fail http://localhost:8080/health/live`
 - API readiness: `curl --fail http://localhost:8080/health/ready`
 - OpenSearch: `curl --fail http://localhost:9200/_cluster/health`
-- Debezium: `curl --fail http://localhost:8083/connectors/agentic-context-retail/status`
+- Debezium: `curl --fail http://localhost:8083/connectors/agentic-context-retail/status`. No
+  `state` in the answer may be `FAILED`.
 - OPA: `curl --fail http://localhost:8181/health`
 - Prometheus: <http://localhost:9090>
 - Traces in v1: `docker compose -f deploy/compose/docker-compose.yml logs otel-collector`
@@ -48,6 +49,31 @@ dependency error. Do not bypass policy. Restore OPA/bundle and verify deny/allow
 **CDC lag:** compare PostgreSQL WAL, connector status, Redpanda offsets, indexer logs, control
 checkpoint, and source freshness endpoint. Never manually advance a checkpoint. Replay only after
 the write path is healthy.
+
+**PostgreSQL or the computer was restarted:** Debezium gives up when PostgreSQL is away for more than
+about ten seconds, and nothing is copied until
+[its connector is restarted](https://debezium.io/documentation/reference/3.2/connectors/postgresql.html#postgresql-becomes-unavailable).
+In the Docker version, the service `debezium-restart` does that within about 30 seconds after
+PostgreSQL is back. Until then `docker compose ps` doesn't call Debezium healthy.
+
+If you run Kafka Connect yourself, watch the `state` of each task in
+`GET /connectors/<name>/status`. When it says `FAILED`, this starts it again:
+
+```bash
+curl -X POST 'http://localhost:8083/connectors/agentic-context-retail/restart?includeTasks=true&onlyFailed=true'
+```
+
+**A connector file has a mistake:** if Kafka Connect refuses the file, `make up` fails and names
+`debezium-init` or `fulfillment-debezium-init`. The log of that service says why:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml logs debezium-init fulfillment-debezium-init
+```
+
+Some mistakes show only when the connector starts, so `make up` can still succeed. Debezium is
+unhealthy a moment later, and `trace` in the connector's status says why. Correct the file, and run
+`make up`. If that still calls Debezium unhealthy, run it again, because Docker only looks every few
+seconds.
 
 **DLQ:** the Kafka topic `context.dlq` keeps each message the indexer couldn't use, exactly as it
 arrived. The header `reason` says what is wrong with it, and `origin` says where it was

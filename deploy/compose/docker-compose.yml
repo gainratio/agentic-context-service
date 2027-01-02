@@ -103,33 +103,43 @@ services:
       fulfillment-postgres: {condition: service_healthy}
       redpanda: {condition: service_healthy}
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8083/connectors >/dev/null"]
+      # A connector with a failed task copies nothing, so Debezium is not healthy then.
+      test:
+        - CMD-SHELL
+        - >-
+          status=$$(curl --fail --silent "http://localhost:8083/connectors?expand=status") &&
+          ! echo "$$status" | grep -q '"state":"FAILED"'
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 3
+      start_period: 150s  # Its first start can take more than a minute.
     restart: unless-stopped
 
   debezium-init:
     image: curlimages/curl:8.16.0
     depends_on:
-      debezium: {condition: service_healthy}
+      # Not service_healthy: a wrong setting makes Debezium unhealthy, and this sends the right one.
+      # So the first command waits for an answer, as long as Debezium's start_period.
+      debezium: {condition: service_started}
     volumes:
       - ../../connectors/postgres-debezium/connector.json:/connector.json:ro
     command:
       - /bin/sh
       - -ec
       - >-
+        curl --silent --fail --output /dev/null --retry 150 --retry-delay 1 --retry-all-errors
+        http://debezium:8083/connectors;
         code=$$(curl --silent --output /tmp/response --write-out '%{http_code}'
         -X PUT -H 'Content-Type: application/json'
         --data-binary @/connector.json
         http://debezium:8083/connectors/agentic-context-retail/config);
-        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; exit 1; }
+        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; echo; exit 1; }
     restart: "no"
 
   fulfillment-debezium-init:
     image: curlimages/curl:8.16.0
     depends_on:
-      debezium: {condition: service_healthy}
+      debezium-init: {condition: service_completed_successfully}  # It has waited for Debezium.
     volumes:
       - ../../connectors/postgres-debezium/fulfillment-connector.json:/connector.json:ro
     command:
@@ -140,8 +150,28 @@ services:
         -X PUT -H 'Content-Type: application/json'
         --data-binary @/connector.json
         http://debezium:8083/connectors/agentic-context-fulfillment/config);
-        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; exit 1; }
+        test "$$code" = 200 || test "$$code" = 201 || { cat /tmp/response; echo; exit 1; }
     restart: "no"
+
+  # Debezium gives up when PostgreSQL is away for more than about ten seconds. Nothing is copied
+  # then until somebody starts its task again, so this does it. Every try that fails adds about
+  # 340 lines to Debezium's log, so it waits 30 seconds in between.
+  debezium-restart:
+    image: curlimages/curl:8.16.0
+    init: true  # Without it, the shell keeps `make down` waiting for ten seconds.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        connectors=http://debezium:8083/connectors
+        while sleep 30; do
+          for name in $$(curl --silent --fail $$connectors | tr -d '[]"' | tr , ' '); do
+            curl --silent $$connectors/$$name/status | grep -q '"state":"FAILED"' &&
+              curl --silent --write-out '\n' --request POST \
+                "$$connectors/$$name/restart?includeTasks=true&onlyFailed=true"
+          done
+        done
+    restart: unless-stopped
 
   opensearch:
     image: opensearchproject/opensearch:3.8.0@sha256:fafe3fc3587088674669235575aa166228c48bdb940294a8cdbbc1da75236a40
