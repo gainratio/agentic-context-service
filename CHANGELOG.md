@@ -64,8 +64,9 @@ versioning.
     -e ACS_KAFKA_GROUP_ID=reread-once indexer
   ```
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
-  The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down nothing is set
-  aside: the same message is read again until it works, as before.
+  The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
+  can't be written to, nothing is set aside: the same message is read again until it works, as
+  before.
 - A restored backup can be searched. `scripts/backup_restore.py` put back every document, but into an
   index with other field types than `connectors/opensearch/index-template.json`, so every question
   asked through the API found nothing.

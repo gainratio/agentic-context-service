@@ -87,6 +87,13 @@ class RealIndex:
         found = await self.client.search(index=f"{self.prefix}-*", body={"size": 100})
         return json.dumps(found["hits"]["hits"])
 
+    async def alter(self, method: str, action: str, body: dict[str, Any] | None = None) -> None:
+        """Change the index as an operator would."""
+        path = f"/{self.prefix}-institutional-v1-000001/{action}"
+        await self.client.transport.perform_request(
+            method, path.format(write_alias=f"{self.prefix}-institutional-write"), body=body
+        )
+
 
 @pytest_asyncio.fixture
 async def index() -> AsyncIterator[RealIndex]:
@@ -163,21 +170,46 @@ async def test_a_row_opensearch_refuses_is_set_aside_and_the_next_one_is_stored(
 
 
 @pytest.mark.asyncio
-async def test_a_change_waits_for_a_closed_index_to_open_again(
-    index: RealIndex, recorded_topic: ReadTopic
+@pytest.mark.parametrize(
+    ("fault", "repair"),
+    [
+        pytest.param(("POST", "_close"), ("POST", "_open"), id="closed"),
+        pytest.param(
+            ("PUT", "_alias/{write_alias}", {"is_write_index": False}),
+            ("PUT", "_alias/{write_alias}", {"is_write_index": True}),
+            id="not marked for writing",
+        ),
+        pytest.param(
+            ("PUT", "_settings", {"index.default_pipeline": "gone"}),
+            ("PUT", "_settings", {"index.default_pipeline": "_none"}),
+            id="its pipeline is gone",
+        ),
+    ],
+)
+async def test_a_change_waits_until_the_index_is_repaired(
+    fault: tuple[Any, ...], repair: tuple[Any, ...], index: RealIndex, recorded_topic: ReadTopic
 ) -> None:
     insert_boot, *_ = recorded_topic("pricing_rules-default")
-    physical = f"{index.prefix}-institutional-v1-000001"
 
-    await index.client.indices.close(index=physical)
-    with pytest.raises(RequestError, match="index_closed_exception"):
+    await index.alter(*fault)
+    with pytest.raises(RequestError):
         await index.deliver(insert_boot)
     index.dlq.publish.assert_not_awaited()
 
-    await index.client.indices.open(index=physical)
-    await index.client.cluster.health(index=physical, wait_for_status="yellow")
+    await index.alter(*repair)
+    await index.client.cluster.health(index=f"{index.prefix}-*", wait_for_status="yellow")
     await index.deliver(insert_boot)
     assert await index.answers("pricing-analysis") == _every_way("Boots ship in two days.")
+
+
+@pytest.mark.asyncio
+async def test_a_field_the_index_does_not_know_yet_is_not_blamed_on_the_document(
+    index: RealIndex,
+) -> None:
+    newer = {"tenant_id": TENANT, "chunk_id": "chk-1", "added_in_a_later_version": 1}
+
+    with pytest.raises(RequestError, match="strict_dynamic_mapping_exception"):
+        await index.store.index_canonical(newer, 7)
 
 
 @pytest.mark.asyncio

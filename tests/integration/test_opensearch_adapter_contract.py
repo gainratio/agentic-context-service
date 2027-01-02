@@ -135,12 +135,26 @@ async def test_a_replay_is_recognised_although_the_index_rounds_its_vector(clien
     await store.index_canonical(_document(content_vector=[0.1]), 7)
 
 
+def _refusal(error_type: str, reason: str) -> RequestError:
+    """Build a refusal as OpenSearch 3.8.0 words it."""
+    return RequestError(400, error_type, {"error": {"type": error_type, "reason": reason}})
+
+
 @pytest.mark.asyncio
-async def test_a_document_opensearch_refuses_is_reported_as_rejected(client: Any) -> None:
-    client.index.side_effect = RequestError(400, "mapper_parsing_exception", {})
+@pytest.mark.parametrize(
+    ("error_type", "reason"),
+    [
+        ("mapper_parsing_exception", "failed to parse field [title] of type [text] in document"),
+        ("illegal_argument_exception", "Document contains at least one immense term in field"),
+    ],
+)
+async def test_a_document_opensearch_refuses_is_reported_as_rejected(
+    client: Any, error_type: str, reason: str
+) -> None:
+    client.index.side_effect = _refusal(error_type, reason)
     store = OpenSearchContextStore(client, index_prefix="acs-test")
 
-    with pytest.raises(RejectedDocumentError, match="mapper_parsing_exception"):
+    with pytest.raises(RejectedDocumentError, match=error_type):
         await store.index_canonical(_document(), 7)
 
 
@@ -158,9 +172,24 @@ async def test_a_document_without_a_usable_version_is_reported_as_rejected(clien
     [
         OpenSearchConnectionError("N/A", "connection refused", OSError("connection refused")),
         TransportError(503, "no_shard_available_action_exception", {}),
-        RequestError(400, "index_closed_exception", {}),
+        RequestError(400, "<html>Bad Request</html>", None),
+        _refusal("index_closed_exception", "closed"),
+        _refusal("illegal_argument_exception", "no write index is defined for alias [a]."),
+        _refusal("illegal_argument_exception", "pipeline with id [p] does not exist"),
+        _refusal(
+            "strict_dynamic_mapping_exception",
+            "mapping set to strict, dynamic introduction of [title] within [_doc] is not allowed",
+        ),
     ],
-    ids=["unreachable", "no shard", "index closed"],
+    ids=[
+        "unreachable",
+        "no shard",
+        "a proxy's answer",
+        "index closed",
+        "no index to write to",
+        "pipeline gone",
+        "field unknown to the index",
+    ],
 )
 async def test_a_failure_of_the_cluster_is_not_blamed_on_the_document(
     client: Any, failure: TransportError

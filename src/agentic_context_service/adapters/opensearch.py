@@ -21,8 +21,14 @@ _MAX_RESULTS = 100
 _MAX_CANDIDATES = 500
 _NOT_FOUND = 404
 _CONFLICT = 409
-# The one 400 that is about the index, not the document. It ends when the index is opened again.
-_INDEX_CLOSED = "index_closed_exception"
+# How OpenSearch begins a refusal (HTTP 400) that is about the index, not the document. It ends when
+# an operator repairs the index, so the document has to wait.
+_INDEX_FAULTS = (
+    "closed",
+    "mapping set to strict",
+    "no write index is defined",
+    "pipeline with id",
+)
 
 
 class RejectedDocumentError(ValueError):
@@ -216,9 +222,9 @@ class OpenSearchContextStore:
                 refresh=refresh,
             )
         except RequestError as error:
-            if error.error == _INDEX_CLOSED:
-                raise
-            raise RejectedDocumentError(str(error)) from error
+            if _blames_document(error):
+                raise RejectedDocumentError(str(error)) from error
+            raise
         except Exception as error:
             if not _is_version_conflict(error):
                 raise
@@ -735,6 +741,14 @@ def _is_version_conflict(error: Exception) -> bool:
         getattr(error, "status_code", None) == _CONFLICT
         or getattr(error, "status", None) == _CONFLICT
     )
+
+
+def _blames_document(error: RequestError) -> bool:
+    """Whether OpenSearch itself refused the document. A proxy's answer says nothing about it."""
+    match error.info:
+        case {"error": {"reason": reason}}:
+            return not str(reason).startswith(_INDEX_FAULTS)
+    return False
 
 
 def _same_content(stored: dict[str, Any], document: dict[str, Any]) -> bool:
