@@ -59,6 +59,8 @@ versioning.
   disabled.
 - Dagger CI and `make verify-ci` documentation now describe the real-OpenSearch and
   production-stack benchmark proofs.
+- The products in the demo data have new names, such as `DEMO-104`. After an upgrade, run
+  `make seed` once to add them. The old ones stay in your database.
 
 ### Fixed
 

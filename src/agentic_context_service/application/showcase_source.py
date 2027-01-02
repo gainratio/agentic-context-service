@@ -45,7 +45,7 @@ class FulfillmentPromiseShowcaseWriter:
             correlation_id=correlation_id,
             source=ShowcaseSourceVersion(
                 system="fulfillment",
-                record_id="NORTHSTAR-104",
+                record_id="DEMO-104",
                 version=version,
             ),
         )
@@ -98,7 +98,7 @@ class PostgresFulfillmentShowcaseStore:
                         updated_at = now(),
                         showcase_run_id = $1,
                         showcase_correlation_id = $2
-                    WHERE sku = 'NORTHSTAR-104'
+                    WHERE sku = 'DEMO-104'
                     RETURNING source_version
                     """,
                     run_id,
@@ -111,7 +111,7 @@ class PostgresFulfillmentShowcaseStore:
                     """
                     UPDATE showcase_runs
                     SET source_system = 'fulfillment',
-                        record_id = 'NORTHSTAR-104',
+                        record_id = 'DEMO-104',
                         source_version = $2
                     WHERE run_id = $1
                     """,

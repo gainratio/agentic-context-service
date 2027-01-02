@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy/compose/docker-compose.yml"
 API = "http://localhost:8080"
 DEMO_SUBJECT = "demo-analyst"
-TARGET_RECORD_ID = "NORTHSTAR-104"
-TEMPORARY_RECORD_ID = "NORTHSTAR-TEMPORARY"
+TARGET_RECORD_ID = "DEMO-104"
+TEMPORARY_RECORD_ID = "DEMO-TEMPORARY"
 # The time in the text makes every copy of the row different. The random part makes it longer than
 # 2 KB, so PostgreSQL leaves it out of a change to another column, unless it is told to send whole
 # rows. A copy that an earlier run left behind is overwritten.
@@ -30,7 +30,7 @@ INSERT INTO pricing_rules (
     sku, brand, market, title, content, max_discount_percent, classification, allowed_purposes,
     source_version, updated_at
 ) VALUES (
-    'NORTHSTAR-TEMPORARY', 'NORTHSTAR', 'US', 'Temporary rule',
+    'DEMO-TEMPORARY', 'DEMO', 'US', 'Temporary rule',
     'This temporary rule was written at ' || now() || ' with ' ||
         (SELECT string_agg(md5(n::text), ' ') FROM generate_series(1, 100) AS n),
     20, 'internal', ARRAY['pricing-analysis'], 1, now()
@@ -44,19 +44,19 @@ RETURNING content;
 """
 HIDE_TEMPORARY_RULE = """
 UPDATE pricing_rules SET allowed_purposes = ARRAY['customer-support']
-WHERE sku = 'NORTHSTAR-TEMPORARY';
+WHERE sku = 'DEMO-TEMPORARY';
 """
 SHOW_TEMPORARY_RULE = """
 UPDATE pricing_rules SET allowed_purposes = ARRAY['pricing-analysis']
-WHERE sku = 'NORTHSTAR-TEMPORARY';
+WHERE sku = 'DEMO-TEMPORARY';
 """
 # The new text doesn't fit into a Kafka message, 1 MB.
 OUTGROW_TEMPORARY_RULE = """
 UPDATE pricing_rules
 SET content = repeat('Too long. ', 150000), allowed_purposes = ARRAY['customer-support']
-WHERE sku = 'NORTHSTAR-TEMPORARY';
+WHERE sku = 'DEMO-TEMPORARY';
 """
-DELETE_TEMPORARY_RULE = "DELETE FROM pricing_rules WHERE sku = 'NORTHSTAR-TEMPORARY';"
+DELETE_TEMPORARY_RULE = "DELETE FROM pricing_rules WHERE sku = 'DEMO-TEMPORARY';"
 MEMORY_TEXT = "Prefer margin deltas as percentages."
 MEMORY_TTL = timedelta(days=1)
 # How long the demo waits before it fails. The first answer takes longest: the API loads its model.
@@ -126,7 +126,7 @@ def _retrieval(record_id: str = TARGET_RECORD_ID) -> dict[str, object]:
         "query": f"What is the promotional floor for {record_id}?",
         "corpora": ["pricing", "product", "approved-decisions"],
         "filters": {
-            "brand": ["NORTHSTAR"],
+            "brand": ["DEMO"],
             "market": ["US"],
             "record_id": [record_id],
             "entity_type": ["pricing_rule"],
@@ -164,9 +164,9 @@ def _psql(sql: str) -> str:
 
 def _update_source() -> str:
     version = _psql(
-        "UPDATE pricing_rules SET content='SKU NORTHSTAR-104 has a promotional price floor "
+        "UPDATE pricing_rules SET content='SKU DEMO-104 has a promotional price floor "
         "of 18 percent below list price.', source_version=source_version + 1, updated_at=now() "
-        "WHERE sku='NORTHSTAR-104' RETURNING source_version;"
+        "WHERE sku='DEMO-104' RETURNING source_version;"
     )
     if not version.isdigit():
         raise RuntimeError("PostgreSQL did not return a numeric source version")
@@ -352,7 +352,7 @@ def _deny_restricted() -> str:
         if exc.code == HTTPStatus.FORBIDDEN:
             return "explicitly denied"
         raise
-    if "NORTHSTAR-SECRET" in json.dumps(response):
+    if "DEMO-SECRET" in json.dumps(response):
         raise RuntimeError("restricted candidate leaked into the filtered response")
     items = response.get("items", response.get("results", []))
     if items != []:

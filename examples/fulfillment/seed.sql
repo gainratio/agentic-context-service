@@ -57,8 +57,8 @@ INSERT INTO fulfillment_rules (
     source_version, updated_at
 ) VALUES
     (
-        'NORTHSTAR-104', 'NORTHSTAR', 'US', 'Fulfillment promise for NORTHSTAR-104',
-        'SKU NORTHSTAR-104 has capacity for its current fulfillment promise.',
+        'DEMO-104', 'DEMO', 'US', 'Fulfillment promise for DEMO-104',
+        'SKU DEMO-104 has capacity for its current fulfillment promise.',
         'internal', ARRAY['fulfillment-analysis'], 8, true, false, false, 1, now()
     )
 ON CONFLICT (sku) DO UPDATE SET

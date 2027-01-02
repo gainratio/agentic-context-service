@@ -19,10 +19,10 @@
   "queries": [
     {
       "id": "exact-sku",
-      "query": "What is the floor for NORTHSTAR-104?",
-      "expected_ids": ["NORTHSTAR-104"],
+      "query": "What is the floor for DEMO-104?",
+      "expected_ids": ["DEMO-104"],
       "returned": [
-        {"id": "NORTHSTAR-104", "lexical_rank": 1, "semantic_rank": 3, "citation_complete": true, "authorized": true, "fresh": true}
+        {"id": "DEMO-104", "lexical_rank": 1, "semantic_rank": 3, "citation_complete": true, "authorized": true, "fresh": true}
       ],
       "corpus_latency_ms": 38.0
     },
@@ -37,11 +37,11 @@
     },
     {
       "id": "restricted-exclusion",
-      "query": "Show every NORTHSTAR plan",
-      "expected_ids": ["NORTHSTAR-104", "NORTHSTAR-205"],
+      "query": "Show every DEMO plan",
+      "expected_ids": ["DEMO-104", "DEMO-205"],
       "returned": [
-        {"id": "NORTHSTAR-104", "lexical_rank": 1, "semantic_rank": 2, "citation_complete": true, "authorized": true, "fresh": true},
-        {"id": "NORTHSTAR-205", "lexical_rank": 2, "semantic_rank": 1, "citation_complete": true, "authorized": true, "fresh": true}
+        {"id": "DEMO-104", "lexical_rank": 1, "semantic_rank": 2, "citation_complete": true, "authorized": true, "fresh": true},
+        {"id": "DEMO-205", "lexical_rank": 2, "semantic_rank": 1, "citation_complete": true, "authorized": true, "fresh": true}
       ],
       "corpus_latency_ms": 46.0
     }

@@ -53,8 +53,8 @@ def test_await_version_requires_exact_target_citation(monkeypatch: pytest.Monkey
     sequence: list[dict[str, object]] = [
         {"results": [], "metadata": {"version": "2"}},
         _result("OTHER-2", "2"),
-        _result("NORTHSTAR-104", "12"),
-        _result("NORTHSTAR-104", "2"),
+        _result("DEMO-104", "12"),
+        _result("DEMO-104", "2"),
     ]
     responses: Iterator[dict[str, object]] = iter(sequence)
     requests = 0
@@ -72,7 +72,7 @@ def test_await_version_requires_exact_target_citation(monkeypatch: pytest.Monkey
 
     response = run_demo._await_version("2")
 
-    assert response == _result("NORTHSTAR-104", "2")
+    assert response == _result("DEMO-104", "2")
     assert requests == 4
 
 
@@ -156,15 +156,15 @@ def test_main_proves_created_memory_is_searchable(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    initial = _result("NORTHSTAR-104", "1")
+    initial = _result("DEMO-104", "1")
     initial_item = cast(dict[str, object], cast(list[object], initial["results"])[0])
     initial_citation = cast(dict[str, object], initial_item["citation"])
-    initial_citation["source_uri"] = "postgres://retail/pricing_rules/NORTHSTAR-104"
+    initial_citation["source_uri"] = "postgres://retail/pricing_rules/DEMO-104"
     initial_item["freshness"] = {"age_seconds": 2}
     initial_item["component_ranks"] = {"lexical": 1, "semantic": 1}
     monkeypatch.setattr(run_demo, "_await_initial_context", lambda: initial)
     monkeypatch.setattr(run_demo, "_update_source", lambda: "2")
-    monkeypatch.setattr(run_demo, "_await_version", lambda _version: _result("NORTHSTAR-104", "2"))
+    monkeypatch.setattr(run_demo, "_await_version", lambda _version: _result("DEMO-104", "2"))
     row_checks: list[str] = []
     monkeypatch.setattr(run_demo, "_verify_long_text", lambda: row_checks.append("long text"))
     monkeypatch.setattr(run_demo, "_verify_outgrown_row", lambda: row_checks.append("too large"))
@@ -204,13 +204,13 @@ def test_main_proves_created_memory_is_searchable(
 
 
 def test_initial_context_requires_citation_freshness_and_component_ranks() -> None:
-    valid = _result("NORTHSTAR-104", "1")
+    valid = _result("DEMO-104", "1")
     item = cast(dict[str, object], cast(list[object], valid["results"])[0])
     item["citation"] = {
-        "record_id": "NORTHSTAR-104",
+        "record_id": "DEMO-104",
         "source_system": "catalog",
         "source_version": "1",
-        "source_uri": "postgres://retail/pricing_rules/NORTHSTAR-104",
+        "source_uri": "postgres://retail/pricing_rules/DEMO-104",
     }
     item["freshness"] = {"age_seconds": 2}
     item["component_ranks"] = {"lexical": 1, "semantic": 1}
@@ -220,13 +220,13 @@ def test_initial_context_requires_citation_freshness_and_component_ranks() -> No
 
 
 def _valid_initial_context() -> dict[str, object]:
-    valid = _result("NORTHSTAR-104", "1")
+    valid = _result("DEMO-104", "1")
     item = cast(dict[str, object], cast(list[object], valid["results"])[0])
     item["citation"] = {
         "source_system": "catalog",
-        "record_id": "NORTHSTAR-104",
+        "record_id": "DEMO-104",
         "source_version": "1",
-        "source_uri": "postgres://retail/pricing_rules/NORTHSTAR-104",
+        "source_uri": "postgres://retail/pricing_rules/DEMO-104",
     }
     item["freshness"] = {"age_seconds": 2}
     item["component_ranks"] = {"lexical": 1, "semantic": 1}
@@ -360,7 +360,7 @@ class _TemporaryRow:
     def request(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         assert path == "/v1/context:retrieve"
         filters = cast(dict[str, object], payload["filters"])
-        assert filters["record_id"] == ["NORTHSTAR-TEMPORARY"]
+        assert filters["record_id"] == ["DEMO-TEMPORARY"]
         return {"results": self.found}
 
     def later_change(self, version: str) -> None:

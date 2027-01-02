@@ -343,7 +343,7 @@ async def test_hybrid_search_records_component_ranks_and_fuses_with_rrf(client: 
                 "document_id": document_id,
                 "chunk_id": f"{document_id}:0",
                 "domain": "pricing",
-                "keywords": ["NORTHSTAR"],
+                "keywords": ["DEMO"],
                 "governance": {
                     "classification": "internal",
                     "allowed_purposes": ["pricing-analysis"],
@@ -362,12 +362,12 @@ async def test_hybrid_search_records_component_ranks_and_fuses_with_rrf(client: 
     hits = await store.search(
         SearchRequest(
             tenant_id="tenant-a",
-            text="NORTHSTAR-104",
+            text="DEMO-104",
             corpora=("pricing",),
             classifications=("internal",),
             limit=3,
             candidate_limit=10,
-            metadata_filters={"brand": ("NORTHSTAR",), "market": ("US",)},
+            metadata_filters={"brand": ("DEMO",), "market": ("US",)},
         )
     )
 
@@ -375,7 +375,7 @@ async def test_hybrid_search_records_component_ranks_and_fuses_with_rrf(client: 
     assert hits[0].lexical_rank == 2
     assert hits[0].semantic_rank == 1
     filters = client.search.await_args_list[0].kwargs["body"]["query"]["bool"]["filter"]
-    assert {"terms": {"keywords": ["NORTHSTAR"]}} in filters
+    assert {"terms": {"keywords": ["DEMO"]}} in filters
     assert {"terms": {"governance.region": ["US"]}} in filters
 
 
@@ -390,7 +390,7 @@ async def test_typed_source_facts_are_projected_only_when_policy_allows(client: 
         "validity": {"is_deleted": False},
         "source_facts": {
             "kind": "retail_pricing_rule.v1",
-            "sku": "NORTHSTAR-104",
+            "sku": "DEMO-104",
             "max_discount_percent": 20,
             "source_version": 7,
         },
@@ -404,7 +404,7 @@ async def test_typed_source_facts_are_projected_only_when_policy_allows(client: 
     denied = await store.search(
         SearchRequest(
             tenant_id="tenant-a",
-            text="NORTHSTAR-104",
+            text="DEMO-104",
             corpora=("pricing",),
             classifications=("internal",),
             purpose="pricing-analysis",
@@ -420,7 +420,7 @@ async def test_typed_source_facts_are_projected_only_when_policy_allows(client: 
     allowed = await store.search(
         SearchRequest(
             tenant_id="tenant-a",
-            text="NORTHSTAR-104",
+            text="DEMO-104",
             corpora=("pricing",),
             classifications=("internal",),
             purpose="pricing-analysis",

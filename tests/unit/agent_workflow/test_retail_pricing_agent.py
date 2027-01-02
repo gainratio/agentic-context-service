@@ -82,9 +82,9 @@ class _ContextClient:
 def _fact(*, floor: int = 20, stale: bool = False) -> object:
     return workflow.PricingFact(
         source=workflow.CitedSource(
-            source_system="catalog", record_id="NORTHSTAR-104", source_version=7
+            source_system="catalog", record_id="DEMO-104", source_version=7
         ),
-        sku="NORTHSTAR-104",
+        sku="DEMO-104",
         max_discount_percent=floor,
         age_seconds=600 if stale else 2,
         is_stale=stale,
@@ -96,9 +96,9 @@ def test_pricing_fact_is_typed_and_rejects_raw_retrieval_text() -> None:
     with pytest.raises(ValidationError):
         workflow.PricingFact(
             source=workflow.CitedSource(
-                source_system="catalog", record_id="NORTHSTAR-104", source_version=7
+                source_system="catalog", record_id="DEMO-104", source_version=7
             ),
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             max_discount_percent=20,
             age_seconds=2,
             is_stale=False,
@@ -116,13 +116,13 @@ def test_acs_context_reader_uses_the_governed_projection_and_discards_text() -> 
                     "trust_class": "source-derived",
                     "citation": {
                         "source_system": "catalog",
-                        "record_id": "NORTHSTAR-104",
+                        "record_id": "DEMO-104",
                         "source_version": "7",
                     },
                     "freshness": {"age_seconds": 2, "is_stale": False},
                     "source_facts": {
                         "kind": "retail_pricing_rule.v1",
-                        "sku": "NORTHSTAR-104",
+                        "sku": "DEMO-104",
                         "max_discount_percent": 20,
                         "source_version": 7,
                     },
@@ -135,7 +135,7 @@ def test_acs_context_reader_uses_the_governed_projection_and_discards_text() -> 
     facts = reader.retrieve_pricing_facts(
         workflow.PricingFactRequest(
             tenant_id="tenant-1",
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             purpose="pricing-analysis",
             session_id="session-1",
             max_context_age_seconds=300,
@@ -143,12 +143,12 @@ def test_acs_context_reader_uses_the_governed_projection_and_discards_text() -> 
     )
 
     assert facts[0].source == workflow.CitedSource(
-        source_system="catalog", record_id="NORTHSTAR-104", source_version=7
+        source_system="catalog", record_id="DEMO-104", source_version=7
     )
     assert '"text"' not in facts[0].model_dump_json()
     request = cast(dict[str, object], client.requests[0])
     assert request["filters"] == {
-        "record_id": ("NORTHSTAR-104",),
+        "record_id": ("DEMO-104",),
         "entity_type": ("pricing_rule",),
         "source": ("catalog",),
     }
@@ -162,13 +162,13 @@ def test_acs_context_reader_rejects_mismatched_or_untyped_fact() -> None:
                     "trust_class": "source-derived",
                     "citation": {
                         "source_system": "catalog",
-                        "record_id": "NORTHSTAR-205",
+                        "record_id": "DEMO-205",
                         "source_version": "7",
                     },
                     "freshness": {"age_seconds": 2},
                     "source_facts": {
                         "kind": "retail_pricing_rule.v1",
-                        "sku": "NORTHSTAR-104",
+                        "sku": "DEMO-104",
                         "max_discount_percent": 20,
                         "source_version": 7,
                     },
@@ -182,7 +182,7 @@ def test_acs_context_reader_rejects_mismatched_or_untyped_fact() -> None:
         reader.retrieve_pricing_facts(
             workflow.PricingFactRequest(
                 tenant_id="tenant-1",
-                sku="NORTHSTAR-104",
+                sku="DEMO-104",
                 purpose="pricing-analysis",
                 session_id="session-1",
                 max_context_age_seconds=300,
@@ -197,7 +197,7 @@ async def test_approval_is_deterministically_bounded_by_cited_price_floor() -> N
         workflow.PricingRequest(
             run_id="run-approve",
             tenant_id="tenant-1",
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             requested_discount_percent=15,
         ),
         reader,
@@ -207,7 +207,7 @@ async def test_approval_is_deterministically_bounded_by_cited_price_floor() -> N
     assert report.outcome is workflow.DeterministicOutcome.APPROVE
     assert report.verifier_status is workflow.VerifierStatus.PASSED
     assert report.cited_sources == (
-        workflow.CitedSource(source_system="catalog", record_id="NORTHSTAR-104", source_version=7),
+        workflow.CitedSource(source_system="catalog", record_id="DEMO-104", source_version=7),
     )
     assert [summary.tool_name for summary in report.tool_calls] == [
         "get_governed_pricing_context",
@@ -225,7 +225,7 @@ async def test_price_above_cited_floor_escalates_even_when_agent_proposes_approv
         workflow.PricingRequest(
             run_id="run-escalate",
             tenant_id="tenant-1",
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             requested_discount_percent=21,
         ),
         _Reader((_fact(floor=20),)),
@@ -245,7 +245,7 @@ async def test_no_or_stale_context_fails_closed_without_a_model_call() -> None:
         workflow.PricingRequest(
             run_id="run-empty",
             tenant_id="tenant-1",
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             requested_discount_percent=1,
         ),
         _Reader(()),
@@ -255,7 +255,7 @@ async def test_no_or_stale_context_fails_closed_without_a_model_call() -> None:
         workflow.PricingRequest(
             run_id="run-stale",
             tenant_id="tenant-1",
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             requested_discount_percent=1,
         ),
         _Reader((_fact(stale=True),)),
@@ -291,7 +291,7 @@ async def test_live_provider_exposes_only_two_redacted_read_only_tools(
         workflow.PricingRequest(
             run_id="run-live",
             tenant_id="tenant-1",
-            sku="NORTHSTAR-104",
+            sku="DEMO-104",
             requested_discount_percent=15,
         ),
         (_fact(),),
@@ -308,7 +308,7 @@ async def test_live_provider_exposes_only_two_redacted_read_only_tools(
     assert governed_payload == [
         {
             "source_system": "catalog",
-            "record_id": "NORTHSTAR-104",
+            "record_id": "DEMO-104",
             "source_version": 7,
             "max_discount_percent": 20,
             "is_verified": True,

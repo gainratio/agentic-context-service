@@ -33,7 +33,7 @@ report = await run(
     PricingRequest(
         run_id="demo-42",
         tenant_id="retail-demo",
-        sku="NORTHSTAR-104",
+        sku="DEMO-104",
         requested_discount_percent=15,
     ),
     governed_hybrid_retriever,

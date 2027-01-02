@@ -51,8 +51,8 @@ LARGEST_KAFKA_MESSAGE = 1_048_576
 
 def _debezium_event(*, operation: str = "u", lsn: int = 700) -> dict[str, Any]:
     row = {
-        "sku": "NORTHSTAR-104",
-        "brand": "NORTHSTAR",
+        "sku": "DEMO-104",
+        "brand": "DEMO",
         "market": "US",
         "title": "Promotional floor",
         "content": "The promotional floor is 20 percent below list.",
@@ -217,7 +217,7 @@ async def test_independent_source_identity_is_preserved_in_canonical_provenance(
 
     document = store.index_canonical.await_args.args[0]
     assert document["source"]["system"] == "fulfillment"
-    assert document["source"]["uri"] == "postgres://fulfillment/fulfillment_rules/NORTHSTAR-104"
+    assert document["source"]["uri"] == "postgres://fulfillment/fulfillment_rules/DEMO-104"
 
 
 @pytest.mark.asyncio
@@ -233,7 +233,7 @@ async def test_each_source_emits_its_own_typed_policy_fact() -> None:
     catalog_document = store.index_canonical.await_args.args[0]
     assert catalog_document["source_facts"] == {
         "kind": "retail_pricing_rule.v1",
-        "sku": "NORTHSTAR-104",
+        "sku": "DEMO-104",
         "max_discount_percent": 20,
         "source_version": 7,
     }
@@ -248,7 +248,7 @@ async def test_each_source_emits_its_own_typed_policy_fact() -> None:
     assert fulfillment_document["entity_type"] == "fulfillment_rule"
     assert fulfillment_document["source_facts"] == {
         "kind": "fulfillment_promise.v1",
-        "sku": "NORTHSTAR-104",
+        "sku": "DEMO-104",
         "available_to_promise": 8,
         "carrier_cutoff_open": True,
         "address_hold": False,

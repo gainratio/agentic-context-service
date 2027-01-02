@@ -81,7 +81,7 @@ BENCHMARK_TOKEN: Final = "benchmark-stack-token"  # noqa: S105  # nosec B105
 BENCHMARK_SUBJECT: Final = "benchmark-pricing-assistant"
 SIGNING_SECRET: Final = b"benchmark-stack-signing-secret-not-for-production"
 _QUERIES: Final = tuple(
-    f"What is the promotional floor for NORTHSTAR-{index:03d}?" for index in (1, 10, 20)
+    f"What is the promotional floor for DEMO-{index:03d}?" for index in (1, 10, 20)
 )
 
 
@@ -136,7 +136,7 @@ def _retrieve_bodies() -> tuple[dict[str, Any], ...]:
                 "purpose": "pricing-analysis",
                 "corpora": ["pricing"],
                 "filters": {
-                    "brand": ["NORTHSTAR"],
+                    "brand": ["DEMO"],
                     "market": ["US"],
                     "record_id": [record_id],
                 },
@@ -209,10 +209,10 @@ async def _seed(
 
 
 def _debezium_event(index: int, now: datetime) -> dict[str, Any]:
-    sku = f"NORTHSTAR-{index:03d}"
+    sku = f"DEMO-{index:03d}"
     row = {
         "sku": sku,
-        "brand": "NORTHSTAR",
+        "brand": "DEMO",
         "market": "US",
         "title": f"Promotional floor for {sku}",
         "content": f"SKU {sku} has a promotional price floor of 20 percent below list price.",

@@ -45,9 +45,9 @@ paths:
             examples:
               pricing:
                 value:
-                  query: Why did SKU NORTHSTAR-104 miss its pricing target?
+                  query: Why did SKU DEMO-104 miss its pricing target?
                   corpora: [pricing, product, approved-decisions]
-                  filters: {brand: [NORTHSTAR], market: [US]}
+                  filters: {brand: [DEMO], market: [US]}
                   retrieval: {mode: hybrid, candidate_limit: 100, result_limit: 12, rerank: false, max_context_tokens: 6000, max_age_seconds: 300}
                   purpose: pricing-analysis
                   session_id: sess_demo
@@ -485,10 +485,10 @@ components:
             retrieval_id: ret_demo
             results:
               - context_id: ctx_demo
-                text: NORTHSTAR-104 has a 20% promotional floor.
+                text: DEMO-104 has a 20% promotional floor.
                 score: 0.91
                 trust_class: authoritative
-                citation: {title: Pricing rule NORTHSTAR-104, source_uri: 'postgres://retail/pricing_rules/NORTHSTAR-104', record_id: NORTHSTAR-104, source_version: '2'}
+                citation: {title: Pricing rule DEMO-104, source_uri: 'postgres://retail/pricing_rules/DEMO-104', record_id: DEMO-104, source_version: '2'}
                 freshness: {source_updated_at: '2026-09-19T12:00:00Z', indexed_at: '2026-09-19T12:00:02Z', age_seconds: 2}
                 strategy: hybrid
                 component_ranks: {lexical: 1, semantic: 3}

@@ -36,7 +36,7 @@ Run `uv run poe verify` (or `make verify`) before every commit:
 - **Scar (arm64 OPA SIGSEGV):** Pin multi-arch `openpolicyagent/opa:1.8.0-static` by index digest rather than amd64-only images that crashed under Apple Silicon emulation.
 - **Scar (`expires_at` silent drop):** `POST /v1/memories` rejects non-future or naive `expires_at` timestamps with `400 INVALID_REQUEST` instead of storing already-expired records that vanish on search.
 - **Scar (local `.env` polluting tests):** Test suites isolate settings from any developer `.env` so `make verify` stays green after `cp .env.example .env`.
-- **Scar (README contract):** `tests/repository/test_readme_contract.py` pins `README.md` section order, real `governed_retrieval.py` output, link targets, and bans internal jargon words across the entire file.
+- **Scar (README contract):** `tests/repository/test_readme_contract.py` pins `README.md` section order, real `governed_retrieval.py` output, link targets, and bans jargon and hype across the entire file.
 
 ## Commands
 

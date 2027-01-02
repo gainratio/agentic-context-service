@@ -36,17 +36,17 @@ INSERT INTO pricing_rules (
     source_version, updated_at
 ) VALUES
     (
-        'NORTHSTAR-104', 'NORTHSTAR', 'US', 'Promotional floor for NORTHSTAR-104',
-        'SKU NORTHSTAR-104 has a promotional price floor of 20 percent below list price.', 20,
+        'DEMO-104', 'DEMO', 'US', 'Promotional floor for DEMO-104',
+        'SKU DEMO-104 has a promotional price floor of 20 percent below list price.', 20,
         'internal', ARRAY['pricing-analysis'], 1, now()
     ),
     (
-        'NORTHSTAR-205', 'NORTHSTAR', 'US', 'Premium footwear margin guidance',
+        'DEMO-205', 'DEMO', 'US', 'Premium footwear margin guidance',
         'Protect contribution margin on premium footwear; discounts above 15 percent require approval.', 15,
         'internal', ARRAY['pricing-analysis'], 1, now()
     ),
     (
-        'NORTHSTAR-SECRET', 'NORTHSTAR', 'US', 'Restricted acquisition plan',
+        'DEMO-SECRET', 'DEMO', 'US', 'Restricted acquisition plan',
         'This synthetic record exists solely to prove candidate-set authorization.', 0,
         'restricted', ARRAY['restricted-data'], 1, now()
     )
