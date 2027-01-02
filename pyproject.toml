@@ -154,9 +154,7 @@ lint = ["format-check", "lint-check", "typecheck", "complexity"]
 verify = ["lint", "contracts", "unit", "integration", "bdd", "security", "eval"]
 verify-ci = ["verify", "opa-test", "opa-parity", "opensearch-test"]
 docker-memory-check = "python -m scripts.check_docker_memory"
-# By default, Docker writes the time of the build into an image. Each `make up` would then restart the
-# API and the indexer, even if nothing has changed.
-compose-up = { cmd = "docker compose -f deploy/compose/docker-compose.yml up -d --wait --build", env = { BUILDX_NO_DEFAULT_ATTESTATIONS = "1" } }
+compose-up = "docker compose -f deploy/compose/docker-compose.yml up -d --wait --build"
 up = ["docker-memory-check", "compose-up"]
 seed = "python -m scripts.seed_demo"
 demo = "python -m agentic_context_service.demo"

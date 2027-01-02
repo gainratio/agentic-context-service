@@ -5,7 +5,7 @@ import json
 import re
 import tomllib
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
@@ -345,19 +345,19 @@ def test_make_up_runs_the_docker_memory_preflight_before_compose() -> None:
 
     assert tasks["up"] == ["docker-memory-check", "compose-up"]
     assert tasks["docker-memory-check"] == "python -m scripts.check_docker_memory"
-    command = tasks["compose-up"]["cmd"]
-    assert command.startswith("docker compose -f deploy/compose/docker-compose.yml up")
+    assert tasks["compose-up"].startswith("docker compose -f deploy/compose/docker-compose.yml up")
 
 
 def test_make_up_runs_the_code_that_is_checked_out() -> None:
     """Without --build, somebody who takes a new version goes on with the images of the old one."""
     tasks = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["poe"]["tasks"]
 
-    assert "--build" in tasks["compose-up"]["cmd"].split()
+    assert "--build" in tasks["compose-up"].split()
 
 
-def test_make_up_leaves_a_program_alone_that_has_not_changed() -> None:
-    """Docker writes the time of the build into an image, so each build would make a new one."""
-    tasks = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["poe"]["tasks"]
+def test_what_python_compiles_does_not_go_into_the_images() -> None:
+    """Otherwise the next `make up` restarts the API and the indexer, though nothing changed."""
+    ignored = (ROOT / ".dockerignore").read_text().splitlines()
+    compiled = PurePosixPath("src/agentic_context_service/adapters/__pycache__")
 
-    assert tasks["compose-up"]["env"] == {"BUILDX_NO_DEFAULT_ATTESTATIONS": "1"}
+    assert any(compiled.full_match(pattern) for pattern in ignored)
