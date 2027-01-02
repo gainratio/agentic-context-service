@@ -1,9 +1,10 @@
 # Architecture
 
-How Agentic Context Service is built, what it promises, and how those promises are checked.
-Start with the [README](../README.md) if you have not run the quickstart yet. For a shorter tour
-with the design rules, see the [five-minute architecture](architecture/README.md) and the
-[interactive architecture map](architecture/index.html).
+This page explains how Agentic Context Service works, how to call it from your own code, how to run
+the full version in Docker, and what every setting does. If you haven't run the demo yet, start with
+the [README](../README.md#try-it). For a shorter tour, see the
+[five-minute architecture](architecture/README.md) or the
+[interactive architecture map](architecture/index.html), which you open in your browser from a clone.
 
 ## The data path
 
@@ -53,8 +54,9 @@ import no vendor library. See [ADR 0001](adr/0001-hexagonal-context-plane.md).
 
 - Retrieve tenant-scoped, policy-filtered, hybrid-ranked context with mandatory citations and
   freshness through one bounded API. See the [OpenAPI contract](../packages/contracts/openapi.yaml).
-- Project PostgreSQL changes into the index asynchronously, with deterministic replay, ordering,
-  and deletion behavior. See [ADR 0004](adr/0004-versioned-indices-and-atomic-aliases.md) and
+- Copy new and changed PostgreSQL rows into the search index, in the right order, even when a
+  change arrives twice. Deleting rows [doesn't work yet](#use-your-own-data). See
+  [ADR 0004](adr/0004-versioned-indices-and-atomic-aliases.md) and
   [ADR 0005](adr/0005-bounded-retries-and-checkpoints.md).
 - Store assistant memory that stays visibly labeled as non-authoritative. See the
   [specification](specification.md).
@@ -62,6 +64,213 @@ import no vendor library. See [ADR 0001](adr/0001-hexagonal-context-plane.md).
   [retail pricing agent](../examples/retail-pricing-agent/README.md) and the
   [fulfillment agent](../examples/fulfillment-agent/README.md).
 - Produce reproducible retrieval-quality evidence from a checked-in corpus with `make eval`.
+
+## Use your own data
+
+Start with [the full version](#the-local-showcase), which runs in Docker. It reads PostgreSQL
+tables, and each row becomes one record that assistants can find. There is no ready-made import for
+files, wikis, or other databases. For those you write a connector that follows
+[this contract](../connectors/filesystem/README.md).
+
+These steps add a table of help-desk answers, called `faq`, and an assistant that may read it.
+
+**1. Make the table.** The service needs all nine columns. Their names come from the demo shop.
+
+| Column | What goes in it |
+| --- | --- |
+| `sku` | The record's own ID |
+| `brand` | A word to filter by |
+| `market` | A country or region to filter by |
+| `title` | A short name for the record |
+| `content` | The text that is searched and sent back |
+| `classification` | How sensitive it is: `public`, `internal`, `confidential`, or `restricted` |
+| `allowed_purposes` | The jobs that may see it, such as `customer-support` |
+| `source_version` | The version number shown with each answer. Raise it with every change |
+| `updated_at` | When the record last changed |
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml exec -T postgres psql -U context -d context <<'SQL'
+CREATE TABLE faq (
+    sku TEXT PRIMARY KEY, brand TEXT NOT NULL, market TEXT NOT NULL,
+    title TEXT NOT NULL, content TEXT NOT NULL, classification TEXT NOT NULL,
+    allowed_purposes TEXT[] NOT NULL, source_version BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+);
+SQL
+```
+
+**2. Tell the service to copy it.** In `connectors/postgres-debezium/connector.json`, set
+`"table.include.list": "public.pricing_rules,public.faq"`. In `deploy/compose/docker-compose.yml`,
+add `,catalog.public.faq` to the end of the indexer's `ACS_KAFKA_TOPICS`.
+
+**3. Say who may see it.** In `policies/context/data.json`, add `"source"` to the `customer-support`
+list under `corpora_by_purpose`. Records from your own tables are in the group called `source`. The
+same file says how sensitive a record each job may see, under `classifications_by_entitlement`.
+
+**4. Add your assistant.** In `deploy/compose/docker-compose.yml`, replace the API's `ACS_DEMO_TOKEN`
+line with the one below, and remove `ACS_DEMO_TOKEN` from `.env`. `entitlements` lists the jobs the
+assistant may ask for. Leave `tenant_id` as it is: every row is filed under that company name.
+
+```yaml
+      ACS_ASSISTANTS: '[{"token":"help-desk-token","subject":"help-desk","tenant_id":"demo-retail","teams":["support"],"entitlements":["customer-support"]}]'
+```
+
+**5. Restart, then add rows.** Do it in this order. Rows that were there before the restart are not
+copied until you change them.
+
+```bash
+make down && make up
+docker compose -f deploy/compose/docker-compose.yml exec -T postgres psql -U context -d context <<'SQL'
+INSERT INTO faq VALUES ('FAQ-1', 'ACME', 'US', 'Boot returns',
+    'Customers can return boots within 45 days.', 'public', ARRAY['customer-support'], 1, now());
+SQL
+```
+
+**6. Ask.** Copy [`ask_the_service.py`](../examples/client/ask_the_service.py), shown in the next
+section. In your copy, use port `8080`, the API's `ACS_SIGNING_SECRET` from `docker-compose.yml`, the
+token `help-desk-token`, the purpose `customer-support`, and the corpora `["source"]`. Ask "How many
+days to return boots?" and it prints:
+
+```text
+Customers can return boots within 45 days.
+  from postgres://catalog/faq/FAQ-1 version 1
+```
+
+When you change a row, the new version is in search within seconds. That includes
+`allowed_purposes`: take a job off a record's list, and assistants asking for that job no longer get
+it. Don't leave the list empty, though. An empty list is refused, and the old version stays in
+search. To hide a record from everyone, give it a job that no assistant has, such as `nobody`.
+
+**Don't delete rows for now.** A deleted row stays in search, and the service stops copying changes
+from every table. A fix is on the way. To take a record's text out of search today, change the row
+instead: replace its `title` and `content`, and set its job to `nobody`.
+
+## Use it in your own code
+
+Your assistant calls the service over HTTP: one `POST /v1/context:retrieve` per question. Any
+language works (the signature recipe is below). In Python you need an HTTP client and, for local
+testing, this package's request signer. The package is the whole server, about 50 dependencies,
+so in production you may prefer to compute the signature yourself:
+
+```bash
+pip install httpx "agentic-context-service @ git+https://github.com/gainratio/agentic-context-service"
+```
+
+With `make demo` running, this is a complete pricing-assistant client
+([`examples/client/ask_the_service.py`](../examples/client/ask_the_service.py)):
+
+```python
+"""Ask the service for context the way your AI assistant would.
+
+Start the service with `make demo`, then in a second terminal run:
+    uv run python examples/client/ask_the_service.py
+"""
+
+import asyncio
+import time
+import uuid
+
+import httpx
+
+from agentic_context_service.api.request_context import RequestContextSigner
+
+SERVICE_URL = "http://127.0.0.1:8090"
+# The demo's signing key. In production your API gateway holds the key and signs for you.
+SIGNING_KEY = b"offline-demo-signing-key-not-for-production"
+
+
+def signed_headers() -> dict[str, str]:
+    headers = {
+        "Authorization": "Bearer pricing-assistant-token",  # who is asking
+        "X-Team-ID": "pricing",
+        "X-App-ID": "pricing-assistant",
+        "X-Workflow-ID": "price-check",
+        "X-Workflow-Revision": "v1",
+        "X-Agent-ID": "pricing-assistant",
+        "X-Environment": "development",
+        "X-Cost-Center": "retail",
+        "X-Request-ID": str(uuid.uuid4()),
+        "X-Trace-ID": uuid.uuid4().hex,
+        "X-ACS-Timestamp": str(int(time.time())),
+    }
+    headers["X-ACS-Signature"] = RequestContextSigner(SIGNING_KEY).sign(headers)
+    return headers
+
+
+async def ask(client: httpx.AsyncClient, question: str) -> list[dict]:
+    response = await client.post(
+        "/v1/context:retrieve",
+        headers=signed_headers(),
+        json={
+            "query": question,
+            "purpose": "pricing-analysis",  # the job this answer is for
+            "corpora": ["pricing", "product", "approved-decisions"],
+            "filters": {},
+            "retrieval": {
+                "mode": "lexical",
+                "candidate_limit": 20,
+                "result_limit": 3,
+                "max_context_tokens": 2000,
+            },
+        },
+    )
+    response.raise_for_status()
+    return response.json()["results"]
+
+
+async def main(client: httpx.AsyncClient) -> None:
+    for result in await ask(client, "What is the discount limit for NS-100?"):
+        citation = result["citation"]
+        print(result["text"])
+        print(f"  from {citation['source_uri']} version {citation['source_version']}")
+
+
+async def run() -> None:
+    async with httpx.AsyncClient(base_url=SERVICE_URL) as client:
+        await main(client)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())
+```
+
+It prints:
+
+```text
+NS-100 discount limit: at most 20% off list price without pricing-lead approval.
+  from postgres://catalog/pricing_rules/NS-100 version 7
+NS-100 is a waterproof trail running shoe, sizes 6 to 13, list price $120.
+  from postgres://catalog/products/NS-100-product version 3
+Approved promotion: NS-100 is 15% off until October 31. Support may quote this price.
+  from postgres://decisions/promotions/PROMO-88 version 1
+```
+
+What to know when you wire it into a real assistant:
+
+- **The headers say who is asking and for which job.** The bearer token identifies the
+  assistant. The service decides what it may see from the token and the `purpose`, never from
+  anything else the caller claims.
+- **The signature normally comes from your API gateway.** In production your gateway holds the
+  key, so assistants never see it. The demo key above is only for the demo. In any language:
+  take these 11 headers in this order, `authorization`, `x-team-id`, `x-app-id`,
+  `x-workflow-id`, `x-workflow-revision`, `x-agent-id`, `x-environment`, `x-cost-center`,
+  `x-request-id`, `x-trace-id`, `x-acs-timestamp`; write each as `name:value` (lowercase name,
+  trimmed value); join them with `\n`; and send the hex HMAC-SHA256 of that text as
+  `X-ACS-Signature`. The timestamp is Unix seconds. The service refuses a signature older than
+  five minutes or more than 30 seconds in the future. The shared key must be at least 32 bytes.
+- **Each result carries its evidence.** `citation` names the source system, record, and version;
+  `freshness` gives its age; `trust_class` says how much to trust it. Put these in the
+  assistant's prompt so its answer can cite them.
+- **Refusals are explicit.** Every refusal is
+  `{"code": ..., "message": ..., "request_id": ..., "retryable": ...}`. `400 INVALID_REQUEST`
+  means the body did not match the contract, `401 UNAUTHENTICATED` means the identity or
+  signature failed, `403 POLICY_DENIED` means the assistant asked for something its job does not
+  allow, and `409 CONTEXT_STALE` means you set `stale_behavior: "fail"` and a match was older
+  than your `max_age_seconds`.
+
+The [API contract](../packages/contracts/openapi.yaml) lists every route and field, and
+[API shape](#api-shape) below explains them. The service can also store
+and search assistant memory (`/v1/memories`), but not in the offline demo. A test runs this exact
+file against the service, so the code and output above cannot drift.
 
 ## API shape
 
@@ -112,8 +321,8 @@ status. Other routes: `POST /v1/context:batchRetrieve`, `POST /v1/memories`,
   comes from the trusted gateway. For SSO, rotating tokens, or an external identity provider,
   implement `BearerAuthenticator` and pass it to `create_app(authenticator=...)`.
 - **Refuses rather than warns:** if OPA is unavailable or undecided, the retrieval endpoints refuse
-  the request and readiness fails. A delayed event cannot bring back a deleted record, and an
-  equal-version conflict is reported rather than resolved by last-write-wins. In the agent
+  the request and readiness fails. An older change that arrives late never replaces a newer one, and
+  an equal-version conflict is reported rather than resolved by last-write-wins. In the agent
   examples, a missing tool call, stale or conflicting evidence, or a provider failure refuses to
   reserve.
 - **Not protected:** a compromised host or operator, and anything the model provider you opt into
@@ -129,9 +338,9 @@ vulnerability.
 
 ## What the tests prove, and what they do not
 
-- Permission filtering, citation, freshness, replay, ordering, and deletion rules: the unit,
-  contract, and security suites under [`tests/`](../tests/), run by `make verify` with at least 90%
-  line and branch coverage.
+- Permission filtering, citation, freshness, replay, and ordering rules: the unit, contract, and
+  security suites under [`tests/`](../tests/), run by `make verify` with at least 90% line and
+  branch coverage.
 - Real OpenSearch and CDC behavior: the real-OpenSearch tests run in Dagger CI and locally in
   `make verify-ci`; `ACS_TEST_OPENSEARCH_URL` points them at a cluster, and without it they are
   skipped during a plain `make verify`.
@@ -183,6 +392,12 @@ a small built-in gateway route (`POST /demo/api/ask`) that signs each request wi
 key and forwards it to `POST /v1/context:retrieve`, then shows both the request and the response.
 
 ## The local showcase
+
+This runs PostgreSQL, Debezium, Redpanda, OpenSearch, OPA, the API, and the indexer in Docker.
+You need Docker with Compose v2, at least 4 GiB of memory for Docker, and `make`. `make up`
+checks Docker's memory first and stops with a clear message if it is too small; set
+`ACS_SKIP_MEMORY_CHECK=1` to try anyway. Every image is published for amd64 and arm64, so Apple
+silicon runs it without emulation.
 
 ```bash
 cp .env.example .env
@@ -265,7 +480,9 @@ OTLP endpoint, which [`bootstrap.py`](../src/agentic_context_service/bootstrap.p
 
 ## What leaves your machines
 
-Nothing by default. The quickstart makes no network calls (the test suite blocks network access).
+Nothing by default. The offline demo makes no network calls (the test suite blocks network access).
+In the Docker version, OPA and Redpanda would normally contact their makers; the Compose file turns
+that off.
 Only if you switch the optional live AI mode on (`ACS_SHOWCASE_AGENT_MODE=deep`) do the demo task
 and the cited facts its two read-only lookup tools return go to the OpenRouter model you
 configure, with your own key.
@@ -285,3 +502,18 @@ correction and erasure, SDKs, signed policy bundles, and a production Helm examp
 
 It does not turn OpenSearch into a transactional system of record, promise synchronous CDC
 visibility, execute business transactions, promote memory autonomously, or require Kubernetes.
+
+## All the docs
+
+- **Understand it:** [five-minute version](architecture/README.md),
+  [interactive map](architecture/index.html) (open it in your browser from a clone),
+  [full specification](specification.md), and [design decisions](adr/).
+- **Call it:** [API contract](../packages/contracts/openapi.yaml) and [examples](../examples/).
+- **Run it:** [operations](operations.md), [backup and recovery](backup-recovery.md), and the
+  [threat model](threat-model/README.md).
+- **Measured speed:** [offline](../reports/performance.md) and
+  [full version](../reports/performance-stack.md).
+- **Work on it:** [getting started](GETTING_STARTED.md), [contributing](../CONTRIBUTING.md),
+  [changelog](../CHANGELOG.md), and [roadmap](../ROADMAP.md).
+- **Security and license:** [report a problem](../SECURITY.md), [license](../LICENSE), and
+  [third-party notices](../THIRD_PARTY_NOTICES.md).

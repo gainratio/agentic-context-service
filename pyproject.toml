@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agentic-context-service"
 version = "0.1.1"
-description = "A lookup service for your company's AI assistants: each one gets only the facts it may see, with the source of each."
+description = "A service that looks up company facts for your AI assistants and shows each one only what it is allowed to see."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT"

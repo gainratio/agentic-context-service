@@ -1,17 +1,23 @@
-# Five-minute architecture
+# How it works in five minutes
 
-Agentic Context Service is a governed context plane. Sources publish changes once; workflows use
-one API. OpenSearch is a replaceable derived store, never source truth.
+Your databases stay in charge. The service keeps a searchable copy of the records you choose, and
+your AI assistants ask the service instead of the databases. Before it searches, it works out what
+that assistant may see, and it searches only that. Every answer says which record it came from.
 
-For an explorable visual map, open [the governed context flow](governed-context-flow.html). Its
-source is checked in as [typed Archify dataflow JSON](governed-context-flow.dataflow.json), so the
-diagram can be reviewed alongside the code rather than maintained as a screenshot.
+This page shows the parts and the rules that always hold. For the details, see
+[Architecture](../ARCHITECTURE.md). To click through the same picture, open
+[the map](governed-context-flow.html), which is generated from
+[this file](governed-context-flow.dataflow.json).
+
+In the diagram, Debezium copies each database change to Redpanda, a queue. The indexer prepares it
+for search and stores it in OpenSearch, the search engine. Open Policy Agent (OPA) decides who may
+see what.
 
 ```mermaid
 flowchart TB
   subgraph Sources[Authoritative sources]
     PG[PostgreSQL 17]
-    FD[Versioned documents]
+    FD["Documents: planned, not built"]
   end
   subgraph Ingestion[Asynchronous ingestion]
     DBZ[Debezium]
@@ -26,7 +32,7 @@ flowchart TB
   end
   WF[Agentic workflow]
   PG --> DBZ --> RP --> IX --> OS
-  FD --> IX
+  FD -.-> IX
   RP --> DLQ --> IX
   WF -->|signed intent + identity| API
   API -->|authorization constraints| OPA
@@ -34,14 +40,14 @@ flowchart TB
   API -->|compact cited context| WF
 ```
 
-## Invariants
+## Rules that always hold
 
-- OPA constrains the candidate set before any ranking.
-- User filters intersect policy; they never widen it.
-- Stable source identity, version, timestamps, governance, and lineage accompany every result.
-- Replays are idempotent and older source versions cannot win.
-- Memory has separate indices/namespaces and cannot masquerade as institutional truth.
-- Workflows know neither source connectors nor search DSL, aliases, mappings, or embedding models.
+- The access rules run first. A record the assistant may not see is never ranked.
+- Filters in a request can narrow what the rules allow. They can never widen it.
+- Every result carries its source record, version, and dates, and the rules that apply to it.
+- Sending the same change twice has no effect, and an older version never replaces a newer one.
+- Assistant memory is kept apart from company records and can't pass as one.
+- Assistants don't need to know which database, search engine, or embedding model is behind the API.
 
 ## Ports and adapters
 

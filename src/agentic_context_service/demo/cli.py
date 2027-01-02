@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import logging
 import socket
@@ -79,7 +80,8 @@ def main(argv: Sequence[str]) -> None:
     app = create_demo_app(options.policy_data)
     config = uvicorn.Config(app, host=options.host, port=options.port)
     opener = webbrowser.open if options.open_browser else None
-    BrowserOpeningServer(config, options.url, opener).run()
+    with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C is how the reader stops the demo
+        BrowserOpeningServer(config, options.url, opener).run()
 
 
 def _require_free_port(host: str, port: int) -> None:
