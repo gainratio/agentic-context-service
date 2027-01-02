@@ -71,7 +71,8 @@ versioning.
 
   If you deleted rows with an earlier version, they may still be in search, and the copying may
   have stopped. These commands repair both. The last one reads everything Kafka still holds (seven
-  days by default) once more. Press Ctrl-C when the rows are gone.
+  days by default) once more. Press Ctrl-C when the rows are gone. [Here is how to see how far it
+  is](docs/operations.md#failure-playbooks).
 
   ```sh
   make down
