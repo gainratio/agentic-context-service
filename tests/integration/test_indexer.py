@@ -6,6 +6,7 @@ import json
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import ANY, AsyncMock
@@ -320,6 +321,9 @@ async def test_every_recorded_message_around_a_delete_is_applied_and_checkpointe
         "Socks ship the same day.",
         "Boots ship in one week.",
     ]
+    embed = DeterministicEmbedder().embed
+    own_vectors = [list(await embed(document["content"])) for document in indexed]
+    assert [document["content_vector"] for document in indexed] == own_vectors
     store.tombstone_canonical.assert_awaited_once()
     assert store.tombstone_canonical.await_args.args[0].chunk_id == indexed[0]["chunk_id"]
     assert consumer.commit.await_count == 6
@@ -331,12 +335,15 @@ async def test_every_recorded_message_around_a_delete_is_applied_and_checkpointe
 async def test_a_delete_marker_names_the_record_and_keeps_nothing_it_said(
     name: str, recorded_topic: ReadTopic
 ) -> None:
-    delete, store = recorded_topic(name)[2], AsyncMock()
+    message, store = recorded_topic(name)[2], AsyncMock()
+    delete = json.loads(message.value or b"")
 
-    await process_record(delete, processor=_processor(store), consumer=AsyncMock(), dlq=AsyncMock())
+    await process_record(
+        message, processor=_processor(store), consumer=AsyncMock(), dlq=AsyncMock()
+    )
 
     request = store.tombstone_canonical.await_args.args[0]
-    assert request.source_version == json.loads(delete.value or b"")["source"]["lsn"]
+    assert request.source_version == delete["source"]["lsn"]
     assert set(request.document) == {
         "document_id",
         "chunk_id",
@@ -348,7 +355,10 @@ async def test_a_delete_marker_names_the_record_and_keeps_nothing_it_said(
         "lineage",
     }
     assert request.document["source"]["record_id"] == "BOOT-1"
+    assert request.document["source"]["resource"] == delete["source"]["table"]
     assert request.document["validity"]["is_deleted"] is True
+    deleted_at = datetime.fromtimestamp(delete["ts_ms"] / 1_000, UTC)
+    assert request.document["validity"]["valid_to"] == deleted_at.isoformat()
     kept = json.dumps(request.document)
     assert not [text for text in ("Boots", "Rule for", "EXAMPLE") if text in kept]
 
@@ -399,10 +409,10 @@ async def test_the_worker_knows_the_vectors_of_the_last_2000_rows_and_no_more() 
         return int(embedder.embed.await_count - before)
 
     assert await texts_embedded_for(*range(2_000)) == 2_000
-    assert await texts_embedded_for(*range(2_000)) == 0
-    assert await texts_embedded_for(2_000) == 1  # Now the row not seen for longest is forgotten.
-    assert await texts_embedded_for(1) == 0
-    assert await texts_embedded_for(0) == 1
+    assert await texts_embedded_for(*range(1, 2_000), 0) == 0
+    assert await texts_embedded_for(2_000) == 1  # Row 1 was not used for longest: it has to go.
+    assert await texts_embedded_for(0) == 0
+    assert await texts_embedded_for(1) == 1
 
 
 @pytest.mark.asyncio
@@ -745,3 +755,10 @@ async def test_the_worker_reads_past_a_delete_and_past_bytes_that_are_not_json(
     assert client.index.await_args.kwargs["body"]["content"] == "Boots ship in one week."
     producer.send_and_wait.assert_awaited_once()
     assert producer.send_and_wait.await_args.kwargs["value"] == b"not json"
+
+
+def test_ctrl_c_ends_the_worker_without_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """docs/operations.md tells people to end a replay that way."""
+    monkeypatch.setattr(indexer, "run", AsyncMock(side_effect=KeyboardInterrupt))
+
+    indexer.main()

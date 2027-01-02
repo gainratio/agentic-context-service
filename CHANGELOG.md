@@ -68,9 +68,9 @@ versioning.
     zeros.
   - A row deleted while Debezium was still reading the table for the first time would have stayed.
 
-  Rows you deleted with an earlier version may still be in your index. To clear them, let the
-  indexer read everything Kafka still holds (seven days by default) once more, and press Ctrl-C when
-  they are gone:
+  Rows you deleted with an earlier version may still be in your index. To clear them, run `make up`
+  to start the new version. Then let the indexer read everything Kafka still holds (seven days by
+  default) once more, and press Ctrl-C when they are gone:
 
   ```sh
   docker compose -f deploy/compose/docker-compose.yml run --rm \
@@ -80,6 +80,8 @@ versioning.
   than about 2 KB out of a change that doesn't touch it. Search then held
   `__debezium_unavailable_value` in place of the text. [Here is how to find such records and get their
   text back](docs/operations.md#failure-playbooks).
+- After you take a new version of the code, `make up` now builds and starts it. Before, it went on
+  with the old one.
 - One message that can't be used no longer stops the indexer, or the reader behind the showcase page.
   The indexer sets it aside in `context.dlq` and goes on. While OpenSearch is down, or its index
   can't be written to, nothing is set aside: the same message is read again until it works, as

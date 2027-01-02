@@ -11,6 +11,7 @@ make eval
 make down
 ```
 
+To take a new version, run `git pull` and then `make up`, which builds it and keeps your data.
 `make down` preserves named volumes. `make clean` removes only generated local artifacts. To erase
 the synthetic local data intentionally, run `docker compose -f deploy/compose/docker-compose.yml
 down --volumes` yourself; this destructive action is deliberately not hidden in a Make target.
